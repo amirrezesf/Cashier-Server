@@ -110,22 +110,32 @@ function runCentralMigrations(db: DatabaseSync): void {
 
   // --- Licensing / device registration schema (v1 API) ---
   const storeCols = db.prepare('PRAGMA table_info(stores)').all() as Array<{ name: string }>;
-  if (!storeCols.some((c) => c.name === 'store_uuid')) {
+  const storeColNames = new Set(storeCols.map((c) => c.name));
+  if (!storeColNames.has('store_uuid')) {
     // SQLite doesn't support UNIQUE on ALTER TABLE ADD COLUMN, so add column plain,
     // backfill, then enforce uniqueness via a unique index (NULLs are distinct in SQLite).
     db.exec('ALTER TABLE stores ADD COLUMN store_uuid TEXT');
   }
+  if (!storeColNames.has('license_id')) {
+    db.exec('ALTER TABLE stores ADD COLUMN license_id TEXT');
+  }
+  if (!storeColNames.has('max_devices')) {
+    db.exec(`ALTER TABLE stores ADD COLUMN max_devices INTEGER NOT NULL DEFAULT ${Math.max(1, config.defaultMaxDevices)}`);
+  }
 
-  // Backfill store_uuid for any existing stores missing it
-  const storesWithoutUuid = db
-    .prepare('SELECT id FROM stores WHERE store_uuid IS NULL')
-    .all() as Array<{ id: number }>;
-  for (const s of storesWithoutUuid) {
-    db.prepare('UPDATE stores SET store_uuid = ? WHERE id = ?').run(crypto.randomUUID(), s.id);
+  // Backfill store_uuid and license_id for any existing stores missing them
+  const storesMissingIds = db
+    .prepare('SELECT id, store_uuid, license_id FROM stores WHERE store_uuid IS NULL OR license_id IS NULL')
+    .all() as Array<{ id: number; store_uuid: string | null; license_id: string | null }>;
+  for (const s of storesMissingIds) {
+    const nextUuid = s.store_uuid || crypto.randomUUID();
+    const nextLicId = s.license_id || `lic_${s.id}_${crypto.randomBytes(4).toString('hex')}`;
+    db.prepare('UPDATE stores SET store_uuid = ?, license_id = ? WHERE id = ?').run(nextUuid, nextLicId, s.id);
   }
 
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_stores_store_uuid ON stores(store_uuid);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_stores_license_id ON stores(license_id);
 
     CREATE TABLE IF NOT EXISTS store_devices (
       device_id TEXT PRIMARY KEY,
@@ -134,7 +144,12 @@ function runCentralMigrations(db: DatabaseSync): void {
       device_name TEXT NOT NULL DEFAULT '',
       device_token_hash TEXT NOT NULL,
       app_version TEXT NOT NULL DEFAULT '',
+      platform TEXT NOT NULL DEFAULT '',
+      node_version TEXT NOT NULL DEFAULT '',
+      remote_admin_username TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
+      deactivated_reason TEXT,
+      revoked_at TEXT,
       created_at TEXT NOT NULL,
       last_seen_at TEXT NOT NULL
     );
@@ -145,12 +160,28 @@ function runCentralMigrations(db: DatabaseSync): void {
       token_hash TEXT PRIMARY KEY,
       store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
       machine_id TEXT NOT NULL,
+      device_id TEXT,
       expires_at TEXT NOT NULL,
       used_at TEXT,
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_store_enrollment_tokens_store ON store_enrollment_tokens(store_id);
   `);
+
+  // Ensure existing databases get the newly added device & enrollment columns
+  const devCols = new Set(
+    (db.prepare('PRAGMA table_info(store_devices)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!devCols.has('platform')) db.exec("ALTER TABLE store_devices ADD COLUMN platform TEXT NOT NULL DEFAULT ''");
+  if (!devCols.has('node_version')) db.exec("ALTER TABLE store_devices ADD COLUMN node_version TEXT NOT NULL DEFAULT ''");
+  if (!devCols.has('remote_admin_username')) db.exec('ALTER TABLE store_devices ADD COLUMN remote_admin_username TEXT');
+  if (!devCols.has('deactivated_reason')) db.exec('ALTER TABLE store_devices ADD COLUMN deactivated_reason TEXT');
+  if (!devCols.has('revoked_at')) db.exec('ALTER TABLE store_devices ADD COLUMN revoked_at TEXT');
+
+  const enrollCols = new Set(
+    (db.prepare('PRAGMA table_info(store_enrollment_tokens)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!enrollCols.has('device_id')) db.exec('ALTER TABLE store_enrollment_tokens ADD COLUMN device_id TEXT');
 }
 
 export function generateLicenseKey(): string {
@@ -274,9 +305,10 @@ function seedSampleStoresIfEmpty(db: DatabaseSync): void {
       .prepare(
         `INSERT INTO stores (
            slug, name, owner_name, phone, address, notes, is_active,
+           store_uuid, license_id, max_devices,
            license_key, license_status, license_expires_at, max_users,
            api_key_hash, api_key_prefix, db_filename, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         s.slug,
@@ -285,6 +317,9 @@ function seedSampleStoresIfEmpty(db: DatabaseSync): void {
         s.phone,
         s.address,
         s.notes,
+        crypto.randomUUID(),
+        `lic_${crypto.randomBytes(6).toString('hex')}`,
+        config.defaultMaxDevices,
         licenseKey,
         s.licenseStatus,
         s.licenseExpiresAt,

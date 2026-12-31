@@ -31,6 +31,7 @@ const createStoreSchema = z.object({
   licenseDays: z.number().int().min(1).max(3650).optional(),
   licenseExpiresAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   maxUsers: z.number().int().min(1).max(100).optional(),
+  maxDevices: z.number().int().min(1).max(50).optional(),
   adminUsername: z.string().trim().min(3).max(60),
   adminFullName: z.string().trim().max(120).optional(),
   adminPassword: z.string().min(4).max(120),
@@ -45,6 +46,7 @@ const updateStoreSchema = z.object({
   notes: z.string().trim().max(500).optional(),
   isActive: z.boolean().optional(),
   maxUsers: z.number().int().min(1).max(100).optional(),
+  maxDevices: z.number().int().min(1).max(50).optional(),
 });
 
 const licenseActionSchema = z.object({
@@ -74,36 +76,59 @@ publicStoresRouter.get(
   })
 );
 
-// ---------------- STORE LOCAL PC SYNC BACKUP (API key auth) ----------------
-syncBackupRouter.post(
-  '/backup',
-  dbUpload.single('file'),
-  asyncHandler(async (req, res) => {
+function extractBearerToken(req: import('express').Request): string {
+  const header = String(req.headers.authorization || '').trim();
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : '';
+}
+
+async function handleSyncBackupUpload(req: import('express').Request, res: import('express').Response): Promise<void> {
+  let store = undefined;
+  let actorLabel = 'sync';
+
+  const bearerToken = extractBearerToken(req);
+  if (bearerToken) {
+    const verified = centralService.verifyDeviceToken(bearerToken);
+    if (!verified) {
+      throw new AppError('توکن دستگاه برای همگام‌سازی نامعتبر یا غیرفعال است.', 401, 'INVALID_DEVICE_TOKEN');
+    }
+    store = verified.store;
+    actorLabel = `device:${store.slug}:${verified.deviceId}`;
+  } else {
     const slug = String(req.headers['x-store-slug'] || req.body?.slug || '').trim().toLowerCase();
     const apiKey = String(req.headers['x-store-api-key'] || '').trim();
     if (!slug || !apiKey) {
-      throw new AppError('هدرهای x-store-slug و x-store-api-key الزامی هستند.', 401);
+      throw new AppError('هدر Authorization (Bearer device_token) یا هدرهای x-store-slug و x-store-api-key الزامی هستند.', 401, 'SYNC_AUTH_REQUIRED');
     }
-    const store = centralService.verifyStoreApiKey(slug, apiKey);
+    store = centralService.verifyStoreApiKey(slug, apiKey) || undefined;
     if (!store) {
-      throw new AppError('کلید همگام‌سازی یا شناسه فروشگاه نامعتبر است.', 403);
+      throw new AppError('کلید همگام‌سازی یا شناسه فروشگاه نامعتبر است.', 403, 'INVALID_SYNC_API_KEY');
     }
-    if (!req.file) {
-      throw new AppError('فایل پشتیبان (.db) ارسال نشده است.', 400);
-    }
-    const restoreImmediately = String(req.body?.restore || 'true') === 'true';
-    const note = String(req.body?.note || 'ارسال خودکار از کامپیوتر فروشگاه').trim();
-    const created = await centralService.uploadStoreBackup(
-      store.id,
-      req.file.buffer,
-      'sync',
-      note,
-      restoreImmediately,
-      `sync:${store.slug}`,
-      extractIp(req)
-    );
-    res.status(201).json({ ok: true, backup: created, restored: restoreImmediately });
-  })
+    actorLabel = `sync:${store.slug}`;
+  }
+
+  if (!req.file) {
+    throw new AppError('فایل پشتیبان (.db) ارسال نشده است.', 400, 'BACKUP_FILE_REQUIRED');
+  }
+  const restoreImmediately = String(req.body?.restore || 'true') === 'true';
+  const note = String(req.body?.note || 'ارسال خودکار از کامپیوتر فروشگاه').trim();
+  const created = await centralService.uploadStoreBackup(
+    store.id,
+    req.file.buffer,
+    'sync',
+    note,
+    restoreImmediately,
+    actorLabel,
+    extractIp(req)
+  );
+  res.status(201).json({ ok: true, backup: created, restored: restoreImmediately });
+}
+
+// ---------------- STORE LOCAL PC SYNC BACKUP (Bearer device_token OR API key auth) ----------------
+syncBackupRouter.post(
+  '/backup',
+  dbUpload.single('file'),
+  asyncHandler(handleSyncBackupUpload)
 );
 
 // ---------------- CENTRAL OWNER AUTH ----------------
@@ -151,6 +176,7 @@ centralAdminRouter.get(
       stats: centralService.getOverviewStats(),
       stores: centralService.listStores(),
       settings: centralService.getCentralSettings(),
+      licensePublicKey: centralService.getLicensePublicKey(),
     });
   })
 );
@@ -210,9 +236,34 @@ centralAdminRouter.get(
     res.json({
       store: centralService.getStoreById(id),
       users: centralService.listStoreUsers(id),
+      devices: centralService.listStoreDevices(id),
       licenseEvents: centralService.listLicenseEvents(id),
       backups: centralService.listBackups(id),
     });
+  })
+);
+
+centralAdminRouter.get(
+  '/stores/:id/devices',
+  asyncHandler((req, res) => {
+    res.json({ items: centralService.listStoreDevices(Number(req.params.id)) });
+  })
+);
+
+centralAdminRouter.post(
+  '/stores/:id/devices/:deviceId/revoke',
+  asyncHandler((req, res) => {
+    const reason = typeof req.body?.reason === 'string' && req.body.reason.trim()
+      ? req.body.reason.trim()
+      : 'لغو دسترسی توسط مالک سرور مرکزی';
+    centralService.revokeStoreDevice(
+      Number(req.params.id),
+      String(req.params.deviceId || ''),
+      req.owner!,
+      extractIp(req),
+      reason
+    );
+    res.json({ ok: true });
   })
 );
 
@@ -400,9 +451,13 @@ centralAdminRouter.delete(
 );
 
 // ================= V1 LICENSING / DEVICE REGISTRATION API =================
-// Called by Local store app (store_devices, store_enrollment_tokens tables)
-// These are NOT owner-admin routes — they validate license keys / device tokens directly.
-// NOTE: body fields match Local/shared/licensing.ts contracts (snake_case).
+// Called by Local store app (Local/server/services/registrationClient.ts).
+// Responses are flat JSON matching Local/shared/licensing.ts contracts (snake_case, UPPERCASE status).
+
+const uuidV4Schema = z
+  .string()
+  .trim()
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, 'شناسه فروشگاه (UUIDv4) نامعتبر است.');
 
 const v1ActivateSchema = z.object({
   license_key: z.string().trim().min(1),
@@ -414,7 +469,7 @@ const v1ActivateSchema = z.object({
 });
 
 const v1EnrollSchema = z.object({
-  store_id: z.string().uuid().min(1),
+  store_id: uuidV4Schema,
   machine_id: z.string().trim().min(1),
   device_name: z.string().trim().min(1).max(160),
   app_version: z.string().trim().min(1),
@@ -422,39 +477,38 @@ const v1EnrollSchema = z.object({
 });
 
 const v1RemoteAdminSetupSchema = z.object({
-  store_id: z.string().uuid().min(1),
+  store_id: uuidV4Schema,
   machine_id: z.string().trim().min(1),
   device_id: z.string().trim().min(1),
-  device_name: z.string().trim().max(160).optional().default(''),
-  enrollment_token: z.string().trim().min(1).optional(),
-  username: z.string().trim().min(3).max(60),
-  password: z.string().min(4).max(120),
+  enrollment_token: z.string().trim().min(1).nullish(),
+  username: z.string().trim().min(3).max(80),
+  password: z.string().min(8).max(128),
   mode: z.enum(['create', 'associate']).optional(),
 });
 
 const v1ValidateSchema = z.object({
-  store_id: z.string().uuid().min(1),
+  store_id: uuidV4Schema,
   machine_id: z.string().trim().min(1),
   app_version: z.string().trim().min(1),
 });
 
 const v1RotateTokenSchema = z.object({
-  store_id: z.string().uuid().min(1),
+  store_id: uuidV4Schema,
   machine_id: z.string().trim().min(1),
   device_id: z.string().trim().min(1),
 });
 
 const v1ReactivateSchema = z.object({
   license_key: z.string().trim().min(1),
-  expected_store_id: z.string().uuid().optional(),
+  expected_store_id: uuidV4Schema.nullish(),
   machine_id: z.string().trim().min(1),
   device_name: z.string().trim().min(1).max(160),
   app_version: z.string().trim().min(1),
-  replace_device_id: z.string().trim().min(1).optional(),
+  replace_device_id: z.string().trim().min(1).nullish(),
 });
 
 const v1DeactivateSchema = z.object({
-  store_id: z.string().uuid().min(1),
+  store_id: uuidV4Schema,
   machine_id: z.string().trim().min(1),
   device_id: z.string().trim().min(1),
   reason: z.string().trim().min(1).max(300),
@@ -462,10 +516,10 @@ const v1DeactivateSchema = z.object({
 
 export const v1LicensingRouter = Router();
 
-// 1. POST /licenses/activate — local app activates its license key, gets store_id + enrollment_token
+// 1. POST /v1/licenses/activate — validates license key, returns store_id + enrollment_token + signed entitlement
 v1LicensingRouter.post(
   '/licenses/activate',
-  asyncHandler(async (req, res) => {
+  asyncHandler((req, res) => {
     const parsed = v1ActivateSchema.parse(req.body);
     const result = centralService.activateLicenseV1({
       licenseKey: parsed.license_key,
@@ -476,24 +530,14 @@ v1LicensingRouter.post(
       deviceName: parsed.device_name,
       ipAddress: extractIp(req),
     });
-    res.json({
-      ok: true,
-      data: {
-        store_id: result.storeUuid,
-        store_name: result.storeName,
-        license_id: result.licenseId,
-        license_status: result.licenseStatus.toLowerCase() as any,
-        license_expires_at: result.licenseExpiresAt,
-        enrollment_token: result.enrollmentToken,
-      },
-    });
+    res.json(result);
   })
 );
 
-// 2. POST /devices/enroll — local app enrolls this machine/device using the enrollment token
+// 2. POST /v1/devices/enroll — enrolls device using single-use enrollment_token (kept valid for step 3)
 v1LicensingRouter.post(
   '/devices/enroll',
-  asyncHandler(async (req, res) => {
+  asyncHandler((req, res) => {
     const parsed = v1EnrollSchema.parse(req.body);
     const result = centralService.enrollDeviceV1({
       storeUuid: parsed.store_id,
@@ -503,181 +547,111 @@ v1LicensingRouter.post(
       enrollmentToken: parsed.enrollment_token,
       ipAddress: extractIp(req),
     });
-    res.json({
-      ok: true,
-      data: {
-        store_id: result.storeUuid,
-        machine_id: result.machineId,
-        device_id: result.deviceId,
-        device_token: result.deviceToken,
-        registration_status: result.registrationStatus,
-      },
-    });
+    res.json(result);
   })
 );
 
-// 3. POST /accounts/remote-admin — local app sets up remote admin credentials for this device
+// 3. POST /v1/accounts/remote-admin — creates/verifies store admin account, consumes enrollment_token, issues device_token
 v1LicensingRouter.post(
   '/accounts/remote-admin',
   asyncHandler(async (req, res) => {
     const parsed = v1RemoteAdminSetupSchema.parse(req.body);
-    const result = centralService.setupRemoteAdminV1({
+    const result = await centralService.setupRemoteAdminV1({
       storeUuid: parsed.store_id,
       machineId: parsed.machine_id,
       deviceId: parsed.device_id,
-      deviceName: parsed.device_name,
-      enrollmentToken: parsed.enrollment_token,
+      enrollmentToken: parsed.enrollment_token ?? null,
       username: parsed.username,
       password: parsed.password,
       mode: parsed.mode,
       ipAddress: extractIp(req),
     });
-    res.json({
-      ok: true,
-      data: {
-        store_id: result.storeUuid,
-        machine_id: result.machineId,
-        device_id: result.deviceId,
-        device_token: result.deviceToken,
-        remote_admin_username: result.remoteAdminUsername,
-        license_status: 'active',
-        license_expires_at: null,
-        registration_status: result.registrationStatus,
-      },
-    });
+    res.json(result);
   })
 );
 
-// 4. POST /v1/licenses/validate — local app validates license + device token (bearer auth)
+// 4. GET /v1/devices/status — checks device registration & license entitlement (Bearer device_token)
+v1LicensingRouter.get(
+  '/devices/status',
+  asyncHandler((req, res) => {
+    const result = centralService.getDeviceStatusV1({
+      deviceToken: extractBearerToken(req),
+      ipAddress: extractIp(req),
+    });
+    res.json(result);
+  })
+);
+
+// 5. POST /v1/licenses/validate — validates license + device token + machine binding (Bearer device_token)
 v1LicensingRouter.post(
   '/licenses/validate',
-  asyncHandler(async (req, res) => {
-    const bearer = String(req.headers['authorization'] || '');
-    let deviceToken = '';
-    if (bearer.startsWith('*** ')) {
-      deviceToken = bearer.slice(7).trim();
-    } else if (bearer.startsWith('Bearer ')) {
-      deviceToken = bearer.slice(7).trim();
-    }
-
+  asyncHandler((req, res) => {
     const parsed = v1ValidateSchema.parse(req.body);
     const result = centralService.validateLicenseV1({
       storeUuid: parsed.store_id,
       machineId: parsed.machine_id,
       appVersion: parsed.app_version,
-      deviceToken,
+      deviceToken: extractBearerToken(req),
       ipAddress: extractIp(req),
     });
-    res.json({
-      ok: true,
-      data: {
-        store_id: result.storeUuid,
-        license_id: result.licenseId,
-        license_status: result.licenseStatus.toLowerCase() as any,
-        license_expires_at: result.licenseExpiresAt,
-        device_authorized: result.deviceAuthorized,
-      },
-    });
+    res.json(result);
   })
 );
 
-// 4b. GET /v1/devices/status — registration status check (bearer auth)
-v1LicensingRouter.get(
-  '/devices/status',
-  asyncHandler(async (_req, res) => {
-    res.json({
-      ok: true,
-      data: {
-        status: 'DEVICE_ENROLLED',
-        message: 'Use POST /v1/licenses/validate to validate license + device token.',
-      },
-    });
-  })
-);
-
-// 5. POST /v1/devices/token/rotate — rotate the device token for a device (bearer auth)
+// 6. POST /v1/devices/token/rotate — rotates revocable device_token (Bearer device_token)
 v1LicensingRouter.post(
   '/devices/token/rotate',
-  asyncHandler(async (req, res) => {
-    const bearer = String(req.headers['authorization'] || '');
-    let deviceToken = '';
-    if (bearer.startsWith('*** ')) {
-      deviceToken = bearer.slice(7).trim();
-    } else if (bearer.startsWith('Bearer ')) {
-      deviceToken = bearer.slice(7).trim();
-    }
-
+  asyncHandler((req, res) => {
     const parsed = v1RotateTokenSchema.parse(req.body);
     const result = centralService.rotateDeviceTokenV1({
       storeUuid: parsed.store_id,
       machineId: parsed.machine_id,
       deviceId: parsed.device_id,
-      currentDeviceToken: deviceToken,
+      currentDeviceToken: extractBearerToken(req),
       ipAddress: extractIp(req),
     });
-    res.json({
-      ok: true,
-      data: {
-        store_id: result.storeUuid,
-        device_id: result.deviceId,
-        device_token: result.deviceToken,
-        expires_at: result.expiresAt,
-      },
-    });
+    res.json(result);
   })
 );
 
-// 6. POST /v1/devices/reactivate — reactivate a device with a license key (e.g. after reinstall)
+// 7. POST /v1/devices/reactivate — reactivates/replaces a device using license_key + expected_store_id check
 v1LicensingRouter.post(
   '/devices/reactivate',
-  asyncHandler(async (req, res) => {
+  asyncHandler((req, res) => {
     const parsed = v1ReactivateSchema.parse(req.body);
     const result = centralService.reactivateDeviceV1({
       licenseKey: parsed.license_key,
-      expectedStoreUuid: parsed.expected_store_id,
+      expectedStoreUuid: parsed.expected_store_id ?? null,
       machineId: parsed.machine_id,
       deviceName: parsed.device_name,
       appVersion: parsed.app_version,
-      replaceDeviceId: parsed.replace_device_id,
+      replaceDeviceId: parsed.replace_device_id ?? null,
       ipAddress: extractIp(req),
     });
-    res.json({
-      ok: true,
-      data: {
-        store_id: result.storeUuid,
-        store_name: result.storeName,
-        license_id: result.licenseId,
-        device_id: result.deviceId,
-        device_token: result.deviceToken,
-        license_status: result.licenseStatus.toLowerCase() as any,
-        license_expires_at: result.licenseExpiresAt,
-        registration_status: result.registrationStatus,
-      },
-    });
+    res.json(result);
   })
 );
 
-// 7. POST /v1/devices/deactivate — deactivate a device (logout / uninstall) (bearer auth)
+// 8. POST /v1/devices/deactivate — deactivates a device (Bearer device_token)
 v1LicensingRouter.post(
   '/devices/deactivate',
-  asyncHandler(async (req, res) => {
-    const bearer = String(req.headers['authorization'] || '');
-    let deviceToken = '';
-    if (bearer.startsWith('*** ')) {
-      deviceToken = bearer.slice(7).trim();
-    } else if (bearer.startsWith('Bearer ')) {
-      deviceToken = bearer.slice(7).trim();
-    }
-
+  asyncHandler((req, res) => {
     const parsed = v1DeactivateSchema.parse(req.body);
     const result = centralService.deactivateDeviceV1({
       storeUuid: parsed.store_id,
       machineId: parsed.machine_id,
       deviceId: parsed.device_id,
-      deviceToken,
+      deviceToken: extractBearerToken(req),
       reason: parsed.reason,
       ipAddress: extractIp(req),
     });
-    res.json({ ok: true, data: result });
+    res.json(result);
   })
+);
+
+// 9. POST /v1/sync/backup — alias accepting Bearer device_token (or x-store-slug + x-store-api-key)
+v1LicensingRouter.post(
+  '/sync/backup',
+  dbUpload.single('file'),
+  asyncHandler(handleSyncBackupUpload)
 );

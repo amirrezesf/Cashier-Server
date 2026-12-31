@@ -20,6 +20,12 @@ import { generateSessionToken, hashSessionToken, sessionExpiryIso } from '../uti
 import { AppError } from '../utils/errors.ts';
 import { todayIsoDate } from '../../shared/jalali.ts';
 import { DEFAULT_FEATURES } from '../../shared/features.ts';
+import {
+  getLicensePublicKeyPem,
+  signEntitlementPayload,
+  type SignedEntitlementEnvelope,
+  type V1LicenseStatus,
+} from './entitlementSigner.ts';
 import type {
   AuthUser,
   CentralAuditLog,
@@ -28,6 +34,7 @@ import type {
   PublicStoreInfo,
   StoreBackupItem,
   StoreBackupSource,
+  StoreDeviceInfo,
   StoreHealthMetrics,
   StoreLicenseEvent,
   StoreLicenseStatus,
@@ -47,9 +54,11 @@ export interface StoreDbRow {
   notes: string;
   is_active: number;
   license_key: string;
+  license_id: string | null;
   license_status: StoreLicenseStatus;
   license_expires_at: string;
   max_users: number;
+  max_devices: number;
   api_key_hash: string;
   api_key_prefix: string;
   db_filename: string;
@@ -59,6 +68,67 @@ export interface StoreDbRow {
   last_login_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+function safeCompareHexHashes(aHex: string, bHex: string): boolean {
+  if (!aHex || !bHex || aHex.length !== bHex.length) return false;
+  try {
+    const a = Buffer.from(aHex, 'hex');
+    const b = Buffer.from(bHex, 'hex');
+    if (a.length !== b.length || a.length === 0) return false;
+    return crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+export function formatLicenseExpiresAtIso(isoDate: string | null | undefined): string | null {
+  if (!isoDate) return null;
+  const trimmed = isoDate.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return `${trimmed}T23:59:59.999Z`;
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+export function toV1LicenseStatus(row: StoreDbRow): V1LicenseStatus {
+  if (!row.is_active) return 'SUSPENDED';
+  const eff = computeEffectiveLicenseStatus(row.license_status, row.license_expires_at);
+  if (eff === 'suspended') return 'SUSPENDED';
+  if (eff === 'expired') return 'EXPIRED';
+  return 'ACTIVE';
+}
+
+function ensureStoreIdentity(row: StoreDbRow): { storeUuid: string; licenseId: string } {
+  const db = getCentralDb();
+  let storeUuid = row.store_uuid;
+  let licenseId = row.license_id;
+  if (!storeUuid || !licenseId) {
+    storeUuid = storeUuid || crypto.randomUUID();
+    licenseId = licenseId || `lic_${row.id}_${crypto.randomBytes(4).toString('hex')}`;
+    db.prepare('UPDATE stores SET store_uuid = ?, license_id = ? WHERE id = ?').run(storeUuid, licenseId, row.id);
+    row.store_uuid = storeUuid;
+    row.license_id = licenseId;
+  }
+  return { storeUuid, licenseId };
+}
+
+function buildSignedEntitlement(
+  row: StoreDbRow,
+  overrideStatus?: V1LicenseStatus
+): SignedEntitlementEnvelope {
+  const { storeUuid, licenseId } = ensureStoreIdentity(row);
+  const status = overrideStatus ?? toV1LicenseStatus(row);
+  return signEntitlementPayload({
+    store_id: storeUuid,
+    license_id: licenseId,
+    status,
+    expires_at: formatLicenseExpiresAtIso(row.license_expires_at),
+    features: ['inventory', 'products', 'treasury', 'reports', 'sync'],
+    issued_at: new Date().toISOString(),
+    max_devices: Math.max(1, Number(row.max_devices) || config.defaultMaxDevices),
+  });
 }
 
 function formatStamp(): string {
@@ -165,10 +235,15 @@ function mapStoreSummary(row: StoreDbRow): StoreSummary {
   const backupStats = central
     .prepare('SELECT COUNT(*) as cnt, COALESCE(SUM(size_bytes), 0) as totalBytes FROM store_backups WHERE store_id = ?')
     .get(row.id) as { cnt: number; totalBytes: number };
+  const deviceStats = central
+    .prepare('SELECT COUNT(*) as cnt FROM store_devices WHERE store_id = ? AND is_active = 1')
+    .get(row.id) as { cnt: number };
   const effectiveLicenseStatus = computeEffectiveLicenseStatus(row.license_status, row.license_expires_at);
   return {
     id: row.id,
     slug: row.slug,
+    storeUuid: row.store_uuid,
+    licenseId: row.license_id,
     name: row.name,
     ownerName: row.owner_name,
     phone: row.phone,
@@ -181,6 +256,8 @@ function mapStoreSummary(row: StoreDbRow): StoreSummary {
     licenseExpiresAt: row.license_expires_at,
     daysUntilExpiry: computeDaysUntilExpiry(row.license_expires_at),
     maxUsers: row.max_users,
+    maxDevices: Math.max(1, Number(row.max_devices) || config.defaultMaxDevices),
+    activeDeviceCount: deviceStats.cnt,
     apiKeyPrefix: row.api_key_prefix,
     backupCount: backupStats.cnt,
     backupTotalBytes: backupStats.totalBytes,
@@ -576,6 +653,7 @@ export const centralService = {
       licenseDays?: number;
       licenseExpiresAt?: string;
       maxUsers?: number;
+      maxDevices?: number;
       adminUsername: string;
       adminFullName?: string;
       adminPassword: string;
@@ -603,6 +681,9 @@ export const centralService = {
         ? input.licenseExpiresAt
         : addDaysIso(todayIsoDate(), Math.max(1, input.licenseDays ?? 365));
     const maxUsers = Math.max(1, Math.min(100, Math.floor(input.maxUsers ?? 5)));
+    const maxDevices = Math.max(1, Math.min(50, Math.floor(input.maxDevices ?? config.defaultMaxDevices)));
+    const storeUuid = crypto.randomUUID();
+    const licenseId = `lic_${crypto.randomBytes(6).toString('hex')}`;
     const licenseKey = generateLicenseKey();
     const apiKey = generateStoreApiKey();
     const dbFilename = `${slug}.db`;
@@ -618,9 +699,10 @@ export const centralService = {
       .prepare(
         `INSERT INTO stores (
            slug, name, owner_name, phone, address, notes, is_active,
+           store_uuid, license_id, max_devices,
            license_key, license_status, license_expires_at, max_users,
            api_key_hash, api_key_prefix, db_filename, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         slug,
@@ -629,6 +711,9 @@ export const centralService = {
         (input.phone || '').trim(),
         (input.address || '').trim(),
         (input.notes || '').trim(),
+        storeUuid,
+        licenseId,
+        maxDevices,
         licenseKey,
         licenseExpiresAt,
         maxUsers,
@@ -728,6 +813,7 @@ export const centralService = {
       notes?: string;
       isActive?: boolean;
       maxUsers?: number;
+      maxDevices?: number;
     },
     owner: CentralOwner,
     ipAddress: string
@@ -742,7 +828,7 @@ export const centralService = {
       .prepare(
         `UPDATE stores
          SET name = ?, owner_name = ?, phone = ?, address = ?, notes = ?,
-             is_active = ?, max_users = ?, updated_at = ?
+             is_active = ?, max_users = ?, max_devices = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
@@ -753,6 +839,9 @@ export const centralService = {
         patch.notes !== undefined ? patch.notes.trim() : row.notes,
         patch.isActive !== undefined ? (patch.isActive ? 1 : 0) : row.is_active,
         patch.maxUsers !== undefined ? Math.max(1, Math.min(100, Math.floor(patch.maxUsers))) : row.max_users,
+        patch.maxDevices !== undefined
+          ? Math.max(1, Math.min(50, Math.floor(patch.maxDevices)))
+          : Math.max(1, Number(row.max_devices) || config.defaultMaxDevices),
         now,
         id
       );
@@ -1426,6 +1515,10 @@ export const centralService = {
   },
 
   // ---------------- LICENSING / V1 API ----------------
+  getLicensePublicKey(): string {
+    return getLicensePublicKeyPem();
+  },
+
   findStoreByLicenseKey(licenseKey: string): StoreDbRow | undefined {
     return getCentralDb()
       .prepare('SELECT * FROM stores WHERE license_key = ?')
@@ -1435,7 +1528,7 @@ export const centralService = {
   findStoreByUuid(storeUuid: string): StoreDbRow | undefined {
     return getCentralDb()
       .prepare('SELECT * FROM stores WHERE store_uuid = ?')
-      .get(storeUuid) as StoreDbRow | undefined;
+      .get(storeUuid.trim()) as StoreDbRow | undefined;
   },
 
   createDeviceTokenHash(rawToken: string): string {
@@ -1454,6 +1547,107 @@ export const centralService = {
     return `dev_${crypto.randomBytes(16).toString('hex')}`;
   },
 
+  /**
+   * Verifies a revocable Bearer device_token for machine-to-machine routes (e.g. backup sync).
+   */
+  verifyDeviceToken(rawToken: string): { store: StoreDbRow; deviceId: string; machineId: string } | null {
+    const token = rawToken.trim();
+    if (!token) return null;
+    const tokenHash = this.createDeviceTokenHash(token);
+    const db = getCentralDb();
+    const dev = db
+      .prepare(
+        `SELECT device_id, store_id, machine_id, device_token_hash, is_active
+         FROM store_devices
+         WHERE device_token_hash = ?`
+      )
+      .get(tokenHash) as
+      | { device_id: string; store_id: number; machine_id: string; device_token_hash: string; is_active: number }
+      | undefined;
+    if (!dev || !dev.is_active || !safeCompareHexHashes(dev.device_token_hash, tokenHash)) {
+      return null;
+    }
+    const store = this.getStoreRowById(dev.store_id);
+    if (!store) return null;
+    return { store, deviceId: dev.device_id, machineId: dev.machine_id };
+  },
+
+  listStoreDevices(storeId: number): StoreDeviceInfo[] {
+    const row = this.getStoreRowById(storeId);
+    if (!row) throw new AppError('فروشگاه مورد نظر یافت نشد.', 404);
+    const rows = getCentralDb()
+      .prepare(
+        `SELECT device_id, store_id, machine_id, device_name, app_version, platform, node_version,
+                remote_admin_username, is_active, deactivated_reason, revoked_at, created_at, last_seen_at
+         FROM store_devices
+         WHERE store_id = ?
+         ORDER BY is_active DESC, last_seen_at DESC`
+      )
+      .all(storeId) as Array<{
+      device_id: string;
+      store_id: number;
+      machine_id: string;
+      device_name: string;
+      app_version: string;
+      platform: string;
+      node_version: string;
+      remote_admin_username: string | null;
+      is_active: number;
+      deactivated_reason: string | null;
+      revoked_at: string | null;
+      created_at: string;
+      last_seen_at: string;
+    }>;
+    return rows.map((d) => ({
+      deviceId: d.device_id,
+      storeId: d.store_id,
+      machineId: d.machine_id,
+      deviceName: d.device_name,
+      appVersion: d.app_version,
+      platform: d.platform,
+      nodeVersion: d.node_version,
+      remoteAdminUsername: d.remote_admin_username,
+      isActive: Boolean(d.is_active),
+      deactivatedReason: d.deactivated_reason,
+      revokedAt: d.revoked_at,
+      createdAt: d.created_at,
+      lastSeenAt: d.last_seen_at,
+    }));
+  },
+
+  revokeStoreDevice(
+    storeId: number,
+    deviceId: string,
+    owner: CentralOwner,
+    ipAddress: string,
+    reason = 'لغو دسترسی توسط مالک سرور مرکزی'
+  ): void {
+    const row = this.getStoreRowById(storeId);
+    if (!row) throw new AppError('فروشگاه مورد نظر یافت نشد.', 404);
+    const db = getCentralDb();
+    const existing = db
+      .prepare('SELECT device_id FROM store_devices WHERE device_id = ? AND store_id = ?')
+      .get(deviceId, storeId) as { device_id: string } | undefined;
+    if (!existing) throw new AppError('دستگاه مورد نظر یافت نشد.', 404);
+
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE store_devices
+       SET is_active = 0, deactivated_reason = ?, revoked_at = ?, last_seen_at = ?
+       WHERE device_id = ? AND store_id = ?`
+    ).run(reason, now, now, deviceId, storeId);
+
+    logCentralAudit({
+      actorId: owner.id,
+      actorUsername: owner.username,
+      action: 'revoke_store_device',
+      entityType: 'device',
+      entityId: deviceId,
+      details: `slug=${row.slug}, reason=${reason}`,
+      ipAddress,
+    });
+  },
+
   activateLicenseV1(params: {
     licenseKey: string;
     machineId: string;
@@ -1463,40 +1657,38 @@ export const centralService = {
     deviceName?: string;
     ipAddress: string;
   }): {
-    storeUuid: string;
-    storeName?: string;
-    licenseId: string;
-    licenseStatus: 'ACTIVE' | 'SUSPENDED' | 'EXPIRED' | 'REVOKED';
-    licenseExpiresAt: string | null;
-    enrollmentToken: string;
+    store_id: string;
+    store_name?: string;
+    license_id: string;
+    license_status: V1LicenseStatus;
+    license_expires_at: string | null;
+    enrollment_token: string;
+    entitlement: SignedEntitlementEnvelope;
   } {
     const db = getCentralDb();
     const now = new Date().toISOString();
     const row = this.findStoreByLicenseKey(params.licenseKey);
     if (!row) {
-      throw new AppError('کلید لایسنس نامعتبر است.', 403, 'INVALID_LICENSE_KEY');
+      throw new AppError('کلید لایسنس نامعتبر است.', 403, 'LICENSE_INVALID');
     }
 
-    const effective = computeEffectiveLicenseStatus(row.license_status, row.license_expires_at);
-    if (effective === 'suspended') {
-      throw new AppError('لایسنس این فروشگاه تعلیق شده است.', 403, 'LICENSE_SUSPENDED');
+    const v1Status = toV1LicenseStatus(row);
+    if (v1Status === 'SUSPENDED') {
+      throw new AppError('لایسنس این فروشگاه تعلیق یا غیرفعال شده است.', 403, 'LICENSE_SUSPENDED');
     }
-    if (effective === 'expired') {
+    if (v1Status === 'EXPIRED') {
       throw new AppError('اعتبار لایسنس این فروشگاه منقضی شده است.', 403, 'LICENSE_EXPIRED');
     }
 
-    const storeUuid = row.store_uuid || crypto.randomUUID();
-    if (!row.store_uuid) {
-      db.prepare('UPDATE stores SET store_uuid = ? WHERE id = ?').run(storeUuid, row.id);
-    }
+    const { storeUuid, licenseId } = ensureStoreIdentity(row);
 
     const enrollmentToken = this.generateEnrollmentToken();
     const tokenHash = this.hashEnrollmentToken(enrollmentToken);
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString(); // 10-minute single-use token
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString(); // 15-minute single-use setup token
 
     db.prepare(
-      `INSERT INTO store_enrollment_tokens (token_hash, store_id, machine_id, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?)`
+      `INSERT INTO store_enrollment_tokens (token_hash, store_id, machine_id, device_id, expires_at, created_at)
+       VALUES (?, ?, ?, NULL, ?, ?)`
     ).run(tokenHash, row.id, params.machineId, expiresAt, now);
 
     logCentralAudit({
@@ -1509,12 +1701,13 @@ export const centralService = {
     });
 
     return {
-      storeUuid,
-      storeName: row.name || undefined,
-      licenseId: `lic_${row.id}`,
-      licenseStatus: effective === 'active' ? 'ACTIVE' : effective,
-      licenseExpiresAt: row.license_expires_at || null,
-      enrollmentToken,
+      store_id: storeUuid,
+      store_name: row.name || undefined,
+      license_id: licenseId,
+      license_status: v1Status,
+      license_expires_at: formatLicenseExpiresAtIso(row.license_expires_at),
+      enrollment_token: enrollmentToken,
+      entitlement: buildSignedEntitlement(row, v1Status),
     };
   },
 
@@ -1526,11 +1719,11 @@ export const centralService = {
     enrollmentToken: string;
     ipAddress: string;
   }): {
-    storeUuid: string;
-    machineId: string;
-    deviceId: string;
-    deviceToken?: string;
-    registrationStatus?: string;
+    store_id: string;
+    machine_id: string;
+    device_id: string;
+    registration_status: 'DEVICE_ENROLLED';
+    entitlement: SignedEntitlementEnvelope;
   } {
     const db = getCentralDb();
     const now = new Date().toISOString();
@@ -1539,34 +1732,86 @@ export const centralService = {
       throw new AppError('شناسه فروشگاه معتبر نیست.', 404, 'STORE_NOT_FOUND');
     }
 
+    const v1Status = toV1LicenseStatus(row);
+    if (v1Status !== 'ACTIVE') {
+      throw new AppError('لایسنس این فروشگاه فعال نیست.', 403, `LICENSE_${v1Status}`);
+    }
+
     const tokenHash = this.hashEnrollmentToken(params.enrollmentToken);
     const tokenRow = db
       .prepare('SELECT * FROM store_enrollment_tokens WHERE token_hash = ? AND store_id = ? AND used_at IS NULL')
       .get(tokenHash, row.id) as
-      | { token_hash: string; store_id: number; machine_id: string; expires_at: string; used_at: string | null; created_at: string }
+      | {
+          token_hash: string;
+          store_id: number;
+          machine_id: string;
+          device_id: string | null;
+          expires_at: string;
+          used_at: string | null;
+          created_at: string;
+        }
       | undefined;
 
     if (!tokenRow) {
-      throw new AppError('توکن ثبت نام معتبر یا منقضی شده است.', 403, 'INVALID_ENROLLMENT_TOKEN');
+      throw new AppError('توکن ثبت‌نام دستگاه معتبر نیست یا قبلاً مصرف شده است.', 401, 'INVALID_ENROLLMENT_TOKEN');
     }
     if (new Date(tokenRow.expires_at).getTime() <= Date.now()) {
-      throw new AppError('توکن ثبت نام منقضی شده است.', 403, 'ENROLLMENT_TOKEN_EXPIRED');
+      throw new AppError('مهلت استفاده از توکن ثبت‌نام به پایان رسیده است.', 401, 'ENROLLMENT_TOKEN_EXPIRED');
     }
     if (tokenRow.machine_id !== params.machineId) {
-      throw new AppError('شناسه دستگاه با توکن ثبت نام مطابقت ندارد.', 403, 'MACHINE_ID_MISMATCH');
+      throw new AppError('شناسه دستگاه با توکن ثبت‌نام مطابقت ندارد.', 403, 'MACHINE_ID_MISMATCH');
+    }
+
+    // Idempotent retry before remote-admin step completes
+    if (tokenRow.device_id) {
+      const existingDev = db
+        .prepare('SELECT device_id FROM store_devices WHERE device_id = ? AND store_id = ?')
+        .get(tokenRow.device_id, row.id) as { device_id: string } | undefined;
+      if (existingDev) {
+        db.prepare('UPDATE store_devices SET device_name = ?, app_version = ?, last_seen_at = ? WHERE device_id = ?').run(
+          params.deviceName,
+          params.appVersion,
+          now,
+          existingDev.device_id
+        );
+        return {
+          store_id: row.store_uuid!,
+          machine_id: params.machineId,
+          device_id: existingDev.device_id,
+          registration_status: 'DEVICE_ENROLLED',
+          entitlement: buildSignedEntitlement(row, v1Status),
+        };
+      }
+    }
+
+    const maxDevices = Math.max(1, Number(row.max_devices) || config.defaultMaxDevices);
+    const activeDevices = (
+      db
+        .prepare('SELECT COUNT(*) as c FROM store_devices WHERE store_id = ? AND is_active = 1')
+        .get(row.id) as { c: number }
+    ).c;
+    if (activeDevices >= maxDevices) {
+      throw new AppError(
+        `سقف مجاز تعداد دستگاه‌های فعال این فروشگاه (${maxDevices} دستگاه) تکمیل شده است.`,
+        403,
+        'MAX_DEVICES_REACHED'
+      );
     }
 
     const deviceId = this.generateDeviceId();
-    const deviceToken = `dct_${crypto.randomBytes(24).toString('hex')}`;
-    const deviceTokenHash = this.createDeviceTokenHash(deviceToken);
+    // Placeholder token hash until /v1/accounts/remote-admin finishes and issues the real revocable token
+    const pendingHash = this.createDeviceTokenHash(crypto.randomBytes(32).toString('hex'));
 
     db.prepare(
-      `INSERT INTO store_devices (device_id, store_id, machine_id, device_name, device_token_hash, app_version, created_at, last_seen_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(deviceId, row.id, params.machineId, params.deviceName, deviceTokenHash, params.appVersion, now, now);
+      `INSERT INTO store_devices (
+         device_id, store_id, machine_id, device_name, device_token_hash, app_version,
+         is_active, created_at, last_seen_at
+       ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`
+    ).run(deviceId, row.id, params.machineId, params.deviceName, pendingHash, params.appVersion, now, now);
 
-    db.prepare('UPDATE store_enrollment_tokens SET used_at = ? WHERE token_hash = ?').run(now, tokenHash);
-
+    // Bind device_id onto the enrollment token WITHOUT marking used_at yet,
+    // because Local sends the same enrollment_token in /v1/accounts/remote-admin next.
+    db.prepare('UPDATE store_enrollment_tokens SET device_id = ? WHERE token_hash = ?').run(deviceId, tokenHash);
     db.prepare('UPDATE stores SET last_sync_at = ?, updated_at = ? WHERE id = ?').run(now, now, row.id);
 
     logCentralAudit({
@@ -1579,32 +1824,34 @@ export const centralService = {
     });
 
     return {
-      storeUuid: row.store_uuid!,
-      machineId: params.machineId,
-      deviceId,
-      deviceToken,
-      registrationStatus: 'DEVICE_ENROLLED',
+      store_id: row.store_uuid!,
+      machine_id: params.machineId,
+      device_id: deviceId,
+      registration_status: 'DEVICE_ENROLLED',
+      entitlement: buildSignedEntitlement(row, v1Status),
     };
   },
 
-  setupRemoteAdminV1(params: {
+  async setupRemoteAdminV1(params: {
     storeUuid: string;
     machineId: string;
     deviceId: string;
-    deviceName: string;
-    enrollmentToken?: string | undefined;
+    enrollmentToken?: string | null;
     username: string;
     password: string;
     mode?: 'create' | 'associate';
     ipAddress: string;
-  }): {
-    storeUuid: string;
-    machineId: string;
-    deviceId?: string;
-    deviceToken: string;
-    remoteAdminUsername: string;
-    registrationStatus: string;
-  } {
+  }): Promise<{
+    store_id: string;
+    machine_id: string;
+    device_id: string;
+    device_token: string;
+    remote_admin_username: string;
+    license_status: V1LicenseStatus;
+    license_expires_at: string | null;
+    registration_status: 'REGISTERED';
+    entitlement: SignedEntitlementEnvelope;
+  }> {
     const db = getCentralDb();
     const now = new Date().toISOString();
     const row = this.findStoreByUuid(params.storeUuid);
@@ -1612,33 +1859,130 @@ export const centralService = {
       throw new AppError('شناسه فروشگاه معتبر نیست.', 404, 'STORE_NOT_FOUND');
     }
 
-    let deviceRecord: { device_id: string; device_token_hash: string } | undefined;
-    if (params.deviceId) {
-      deviceRecord = db
-        .prepare('SELECT device_id, device_token_hash FROM store_devices WHERE device_id = ? AND store_id = ?')
-        .get(params.deviceId, row.id) as { device_id: string; device_token_hash: string } | undefined;
+    const v1Status = toV1LicenseStatus(row);
+    if (v1Status !== 'ACTIVE') {
+      throw new AppError('لایسنس این فروشگاه فعال نیست.', 403, `LICENSE_${v1Status}`);
+    }
+
+    if (!params.enrollmentToken) {
+      throw new AppError('توکن موقت ثبت‌نام (enrollment_token) الزامی است.', 401, 'ENROLLMENT_TOKEN_REQUIRED');
+    }
+
+    const tokenHash = this.hashEnrollmentToken(params.enrollmentToken);
+    const tokenRow = db
+      .prepare('SELECT * FROM store_enrollment_tokens WHERE token_hash = ? AND store_id = ? AND used_at IS NULL')
+      .get(tokenHash, row.id) as
+      | {
+          token_hash: string;
+          store_id: number;
+          machine_id: string;
+          device_id: string | null;
+          expires_at: string;
+          used_at: string | null;
+        }
+      | undefined;
+
+    if (!tokenRow) {
+      throw new AppError('توکن ثبت‌نام معتبر نیست یا قبلاً مصرف شده است.', 401, 'INVALID_ENROLLMENT_TOKEN');
+    }
+    if (new Date(tokenRow.expires_at).getTime() <= Date.now()) {
+      throw new AppError('مهلت استفاده از توکن ثبت‌نام به پایان رسیده است.', 401, 'ENROLLMENT_TOKEN_EXPIRED');
+    }
+    if (tokenRow.machine_id !== params.machineId) {
+      throw new AppError('شناسه نصب با توکن ثبت‌نام مطابقت ندارد.', 403, 'MACHINE_ID_MISMATCH');
+    }
+    if (tokenRow.device_id && tokenRow.device_id !== params.deviceId) {
+      throw new AppError('شناسه دستگاه با توکن ثبت‌نام مطابقت ندارد.', 403, 'DEVICE_ID_MISMATCH');
+    }
+
+    const deviceRecord = db
+      .prepare('SELECT device_id, machine_id FROM store_devices WHERE device_id = ? AND store_id = ?')
+      .get(params.deviceId, row.id) as { device_id: string; machine_id: string } | undefined;
+    if (!deviceRecord) {
+      throw new AppError('دستگاه ثبت‌شده یافت نشد. لطفاً مجدداً مرحله ثبت دستگاه را انجام دهید.', 404, 'DEVICE_NOT_FOUND');
+    }
+    if (deviceRecord.machine_id !== params.machineId) {
+      throw new AppError('شناسه نصب با دستگاه ثبت‌شده مطابقت ندارد.', 403, 'MACHINE_ID_MISMATCH');
+    }
+
+    // Create or verify the remote administrator inside this store's isolated database
+    const cleanUsername = params.username.trim();
+    const mode = params.mode || 'create';
+    const storeDb = openStoreDb(resolveStoreDbPath(row.db_filename), row.name);
+
+    if (mode === 'associate') {
+      const existingUser = storeDb
+        .prepare('SELECT id, username, password_hash, role, is_active FROM users WHERE username = ?')
+        .get(cleanUsername) as
+        | { id: number; username: string; password_hash: string; role: UserRole; is_active: number }
+        | undefined;
+      if (!existingUser) {
+        throw new AppError('حساب کاربری با این نام کاربری در فروشگاه یافت نشد.', 404, 'USER_NOT_FOUND');
+      }
+      if (!existingUser.is_active) {
+        throw new AppError('این حساب کاربری غیرفعال است.', 403, 'USER_INACTIVE');
+      }
+      if (existingUser.role !== 'admin') {
+        throw new AppError('فقط حساب مدیر (admin) قابل اتصال به عنوان مدیر از راه دور است.', 403, 'NOT_ADMIN');
+      }
+      const passwordOk = await verifyPassword(params.password, existingUser.password_hash);
+      if (!passwordOk) {
+        throw new AppError('نام کاربری یا رمز عبور حساب مدیر فروشگاه صحیح نیست.', 401, 'INVALID_CREDENTIALS');
+      }
+    } else {
+      const duplicate = storeDb
+        .prepare('SELECT id FROM users WHERE username = ?')
+        .get(cleanUsername) as { id: number } | undefined;
+      if (duplicate) {
+        throw new AppError(
+          'این نام کاربری قبلاً در فروشگاه وجود دارد. از گزینه اتصال به حساب موجود استفاده کنید یا نام کاربری دیگری انتخاب نمایید.',
+          409,
+          'USERNAME_EXISTS'
+        );
+      }
+      const activeCount = (storeDb.prepare('SELECT COUNT(*) as c FROM users WHERE is_active = 1').get() as { c: number }).c;
+      if (activeCount >= row.max_users) {
+        throw new AppError(`سقف تعداد کاربران فعال این فروشگاه (${row.max_users} نفر) پر شده است.`, 403, 'MAX_USERS_REACHED');
+      }
+      const passwordHash = await hashPassword(params.password);
+      storeDb
+        .prepare(
+          `INSERT INTO users (username, full_name, password_hash, role, is_active, created_at, updated_at)
+           VALUES (?, ?, ?, 'admin', 1, ?, ?)`
+        )
+        .run(cleanUsername, `مدیر راه دور (${cleanUsername})`, passwordHash, now, now);
+    }
+
+    const maxDevices = Math.max(1, Number(row.max_devices) || config.defaultMaxDevices);
+    const activeDevices = (
+      db
+        .prepare('SELECT COUNT(*) as c FROM store_devices WHERE store_id = ? AND is_active = 1 AND device_id != ?')
+        .get(row.id, deviceRecord.device_id) as { c: number }
+    ).c;
+    if (activeDevices >= maxDevices) {
+      throw new AppError(
+        `سقف مجاز تعداد دستگاه‌های فعال این فروشگاه (${maxDevices} دستگاه) تکمیل شده است.`,
+        403,
+        'MAX_DEVICES_REACHED'
+      );
     }
 
     const deviceToken = `dct_${crypto.randomBytes(24).toString('hex')}`;
     const deviceTokenHash = this.createDeviceTokenHash(deviceToken);
 
-    if (deviceRecord) {
-      db.prepare(
-        `UPDATE store_devices SET device_token_hash = ?, machine_id = ?, last_seen_at = ? WHERE device_id = ? AND store_id = ?`
-      ).run(deviceTokenHash, params.machineId, now, params.deviceId, row.id);
-    } else {
-      const newDeviceId = params.deviceId || this.generateDeviceId();
-      db.prepare(
-        `INSERT INTO store_devices (device_id, store_id, machine_id, device_name, device_token_hash, app_version, created_at, last_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(newDeviceId, row.id, params.machineId, params.deviceName || '', deviceTokenHash, '', now, now);
-    }
+    db.prepare(
+      `UPDATE store_devices
+       SET device_token_hash = ?, remote_admin_username = ?, is_active = 1,
+           deactivated_reason = NULL, revoked_at = NULL, last_seen_at = ?
+       WHERE device_id = ? AND store_id = ?`
+    ).run(deviceTokenHash, cleanUsername, now, deviceRecord.device_id, row.id);
 
-    if (params.enrollmentToken) {
-      const tokenHash = this.hashEnrollmentToken(params.enrollmentToken);
-      db.prepare('UPDATE store_enrollment_tokens SET used_at = ? WHERE token_hash = ? AND store_id = ?').run(now, tokenHash, row.id);
-    }
-
+    // Consume single-use enrollment_token now that registration is complete
+    db.prepare('UPDATE store_enrollment_tokens SET used_at = ? WHERE token_hash = ? AND store_id = ?').run(
+      now,
+      tokenHash,
+      row.id
+    );
     db.prepare('UPDATE stores SET last_sync_at = ?, updated_at = ? WHERE id = ?').run(now, now, row.id);
 
     logCentralAudit({
@@ -1646,17 +1990,71 @@ export const centralService = {
       action: 'remote_admin_setup_v1',
       entityType: 'store',
       entityId: row.id,
-      details: `slug=${row.slug}, username=${params.username}, mode=${params.mode || 'create'}`,
+      details: `slug=${row.slug}, device_id=${deviceRecord.device_id}, username=${cleanUsername}, mode=${mode}`,
       ipAddress: params.ipAddress,
     });
 
     return {
-      storeUuid: row.store_uuid!,
-      machineId: params.machineId,
-      deviceId: deviceRecord?.device_id || params.deviceId || undefined,
-      deviceToken,
-      remoteAdminUsername: params.username.trim(),
-      registrationStatus: 'REGISTERED',
+      store_id: row.store_uuid!,
+      machine_id: params.machineId,
+      device_id: deviceRecord.device_id,
+      device_token: deviceToken,
+      remote_admin_username: cleanUsername,
+      license_status: v1Status,
+      license_expires_at: formatLicenseExpiresAtIso(row.license_expires_at),
+      registration_status: 'REGISTERED',
+      entitlement: buildSignedEntitlement(row, v1Status),
+    };
+  },
+
+  getDeviceStatusV1(params: {
+    deviceToken: string;
+    ipAddress: string;
+  }): {
+    store_id: string;
+    license_id: string;
+    license_status: V1LicenseStatus;
+    license_expires_at: string | null;
+    device_authorized: boolean;
+    entitlement: SignedEntitlementEnvelope;
+  } {
+    if (!params.deviceToken) {
+      throw new AppError('توکن دستگاه ارسال نشده است.', 401, 'DEVICE_TOKEN_MISSING');
+    }
+    const db = getCentralDb();
+    const tokenHash = this.createDeviceTokenHash(params.deviceToken);
+    const dev = db
+      .prepare('SELECT device_id, store_id, device_token_hash, is_active FROM store_devices WHERE device_token_hash = ?')
+      .get(tokenHash) as
+      | { device_id: string; store_id: number; device_token_hash: string; is_active: number }
+      | undefined;
+
+    if (!dev || !safeCompareHexHashes(dev.device_token_hash, tokenHash)) {
+      throw new AppError('توکن دستگاه معتبر نیست.', 401, 'INVALID_DEVICE_TOKEN');
+    }
+    const row = this.getStoreRowById(dev.store_id);
+    if (!row) {
+      throw new AppError('فروشگاه مربوط به این دستگاه یافت نشد.', 404, 'STORE_NOT_FOUND');
+    }
+
+    const { storeUuid, licenseId } = ensureStoreIdentity(row);
+    const v1Status: V1LicenseStatus = dev.is_active ? toV1LicenseStatus(row) : 'REVOKED';
+    const deviceAuthorized = Boolean(dev.is_active) && v1Status === 'ACTIVE';
+
+    if (dev.is_active) {
+      db.prepare('UPDATE store_devices SET last_seen_at = ? WHERE device_id = ?').run(
+        new Date().toISOString(),
+        dev.device_id
+      );
+    }
+
+    return {
+      store_id: storeUuid,
+      license_id: licenseId,
+      license_status: v1Status,
+      license_expires_at: formatLicenseExpiresAtIso(row.license_expires_at),
+      device_authorized: deviceAuthorized,
+      entitlement: buildSignedEntitlement(row, v1Status),
     };
   },
 
@@ -1667,12 +2065,16 @@ export const centralService = {
     deviceToken: string;
     ipAddress: string;
   }): {
-    storeUuid: string;
-    licenseId: string;
-    licenseStatus: 'active' | 'suspended' | 'expired' | 'revoked';
-    licenseExpiresAt: string | null;
-    deviceAuthorized: boolean;
+    store_id: string;
+    license_id: string;
+    license_status: V1LicenseStatus;
+    license_expires_at: string | null;
+    device_authorized: boolean;
+    entitlement: SignedEntitlementEnvelope;
   } {
+    if (!params.deviceToken) {
+      throw new AppError('توکن دستگاه ارسال نشده است.', 401, 'DEVICE_TOKEN_MISSING');
+    }
     const db = getCentralDb();
     const now = new Date().toISOString();
     const row = this.findStoreByUuid(params.storeUuid);
@@ -1682,36 +2084,48 @@ export const centralService = {
 
     const deviceTokenHash = this.createDeviceTokenHash(params.deviceToken);
     const deviceRow = db
-      .prepare('SELECT * FROM store_devices WHERE device_token_hash = ? AND store_id = ? AND is_active = 1')
+      .prepare('SELECT device_id, store_id, machine_id, device_token_hash, is_active FROM store_devices WHERE device_token_hash = ? AND store_id = ?')
       .get(deviceTokenHash, row.id) as
-      | { device_id: string; store_id: number; machine_id: string; device_token_hash: string; is_active: number; last_seen_at: string }
+      | { device_id: string; store_id: number; machine_id: string; device_token_hash: string; is_active: number }
       | undefined;
 
-    if (!deviceRow) {
+    if (!deviceRow || !safeCompareHexHashes(deviceRow.device_token_hash, deviceTokenHash)) {
       throw new AppError('توکن دستگاه معتبر نیست.', 401, 'INVALID_DEVICE_TOKEN');
     }
 
-    const effective = computeEffectiveLicenseStatus(row.license_status, row.license_expires_at);
-    const deviceAuthorized = effective === 'active';
+    if (deviceRow.machine_id !== params.machineId) {
+      throw new AppError('شناسه نصب با توکن دستگاه مطابقت ندارد.', 403, 'MACHINE_ID_MISMATCH');
+    }
 
-    db.prepare('UPDATE store_devices SET last_seen_at = ? WHERE device_id = ?').run(now, deviceRow.device_id);
-    db.prepare('UPDATE stores SET last_sync_at = ?, updated_at = ? WHERE id = ?').run(now, now, row.id);
+    const { storeUuid, licenseId } = ensureStoreIdentity(row);
+    const v1Status: V1LicenseStatus = deviceRow.is_active ? toV1LicenseStatus(row) : 'REVOKED';
+    const deviceAuthorized = Boolean(deviceRow.is_active) && v1Status === 'ACTIVE';
+
+    if (deviceRow.is_active) {
+      db.prepare('UPDATE store_devices SET app_version = ?, last_seen_at = ? WHERE device_id = ?').run(
+        params.appVersion,
+        now,
+        deviceRow.device_id
+      );
+      db.prepare('UPDATE stores SET last_sync_at = ?, updated_at = ? WHERE id = ?').run(now, now, row.id);
+    }
 
     logCentralAudit({
       actorUsername: 'system',
       action: 'license_validate_v1',
       entityType: 'store',
       entityId: row.id,
-      details: `slug=${row.slug}, device_id=${deviceRow.device_id}, authorized=${deviceAuthorized}`,
+      details: `slug=${row.slug}, device_id=${deviceRow.device_id}, status=${v1Status}, authorized=${deviceAuthorized}`,
       ipAddress: params.ipAddress,
     });
 
     return {
-      storeUuid: row.store_uuid!,
-      licenseId: `lic_${row.id}`,
-      licenseStatus: effective,
-      licenseExpiresAt: row.license_expires_at || null,
-      deviceAuthorized,
+      store_id: storeUuid,
+      license_id: licenseId,
+      license_status: v1Status,
+      license_expires_at: formatLicenseExpiresAtIso(row.license_expires_at),
+      device_authorized: deviceAuthorized,
+      entitlement: buildSignedEntitlement(row, v1Status),
     };
   },
 
@@ -1722,11 +2136,14 @@ export const centralService = {
     currentDeviceToken: string;
     ipAddress: string;
   }): {
-    storeUuid: string;
-    deviceId: string;
-    deviceToken: string;
-    expiresAt?: string | null;
+    store_id: string;
+    device_id: string;
+    device_token: string;
+    expires_at: string | null;
   } {
+    if (!params.currentDeviceToken) {
+      throw new AppError('توکن دستگاه فعلی ارسال نشده است.', 401, 'DEVICE_TOKEN_MISSING');
+    }
     const db = getCentralDb();
     const now = new Date().toISOString();
     const row = this.findStoreByUuid(params.storeUuid);
@@ -1736,11 +2153,16 @@ export const centralService = {
 
     const currentHash = this.createDeviceTokenHash(params.currentDeviceToken);
     const deviceRow = db
-      .prepare('SELECT device_id, device_token_hash FROM store_devices WHERE device_id = ? AND store_id = ?')
-      .get(params.deviceId, row.id) as { device_id: string; device_token_hash: string } | undefined;
+      .prepare('SELECT device_id, machine_id, device_token_hash, is_active FROM store_devices WHERE device_id = ? AND store_id = ?')
+      .get(params.deviceId, row.id) as
+      | { device_id: string; machine_id: string; device_token_hash: string; is_active: number }
+      | undefined;
 
-    if (!deviceRow || deviceRow.device_token_hash !== currentHash) {
-      throw new AppError('توکن دستگاه فعلی نامعتبر است.', 401, 'INVALID_DEVICE_TOKEN');
+    if (!deviceRow || !deviceRow.is_active || !safeCompareHexHashes(deviceRow.device_token_hash, currentHash)) {
+      throw new AppError('توکن دستگاه فعلی نامعتبر یا غیرفعال است.', 401, 'INVALID_DEVICE_TOKEN');
+    }
+    if (deviceRow.machine_id !== params.machineId) {
+      throw new AppError('شناسه نصب با دستگاه مطابقت ندارد.', 403, 'MACHINE_ID_MISMATCH');
     }
 
     const newDeviceToken = `dct_${crypto.randomBytes(24).toString('hex')}`;
@@ -1749,7 +2171,6 @@ export const centralService = {
     db.prepare(
       `UPDATE store_devices SET device_token_hash = ?, last_seen_at = ? WHERE device_id = ? AND store_id = ?`
     ).run(newHash, now, params.deviceId, row.id);
-
     db.prepare('UPDATE stores SET last_sync_at = ?, updated_at = ? WHERE id = ?').run(now, now, row.id);
 
     logCentralAudit({
@@ -1762,10 +2183,10 @@ export const centralService = {
     });
 
     return {
-      storeUuid: row.store_uuid!,
-      deviceId: params.deviceId,
-      deviceToken: newDeviceToken,
-      expiresAt: null,
+      store_id: row.store_uuid!,
+      device_id: params.deviceId,
+      device_token: newDeviceToken,
+      expires_at: null,
     };
   },
 
@@ -1776,53 +2197,69 @@ export const centralService = {
     deviceName: string;
     appVersion: string;
     replaceDeviceId?: string | null;
-    deviceId?: string | null;
     ipAddress: string;
   }): {
-    storeUuid: string;
-    storeName?: string;
-    licenseId: string;
-    deviceId: string;
-    deviceToken: string;
-    licenseStatus: 'ACTIVE' | 'SUSPENDED' | 'EXPIRED' | 'REVOKED';
-    licenseExpiresAt: string | null;
-    registrationStatus: string;
+    store_id: string;
+    store_name?: string;
+    license_id: string;
+    device_id: string;
+    device_token: string;
+    license_status: V1LicenseStatus;
+    license_expires_at: string | null;
+    registration_status: 'REGISTERED';
+    entitlement: SignedEntitlementEnvelope;
   } {
     const db = getCentralDb();
     const now = new Date().toISOString();
     const row = this.findStoreByLicenseKey(params.licenseKey);
     if (!row) {
-      throw new AppError('کلید لایسنس نامعتبر است.', 403, 'INVALID_LICENSE_KEY');
+      throw new AppError('کلید لایسنس نامعتبر است.', 403, 'LICENSE_INVALID');
     }
 
-    const storeUuid = row.store_uuid || crypto.randomUUID();
-    if (!row.store_uuid) {
-      db.prepare('UPDATE stores SET store_uuid = ? WHERE id = ?').run(storeUuid, row.id);
-    }
+    const { storeUuid, licenseId } = ensureStoreIdentity(row);
 
     if (params.expectedStoreUuid && storeUuid !== params.expectedStoreUuid) {
       throw new AppError('کلید لایسنس متعلق به فروشگاه دیگری است.', 409, 'STORE_ID_MISMATCH');
     }
 
-    const effective = computeEffectiveLicenseStatus(row.license_status, row.license_expires_at);
-    if (effective === 'suspended' || effective === 'expired') {
-      throw new AppError('لایسنس فعال نیست و قابل بازیابی نیست.', 403, `LICENSE_${effective}`);
+    const v1Status = toV1LicenseStatus(row);
+    if (v1Status !== 'ACTIVE') {
+      throw new AppError('لایسنس فعال نیست و امکان بازیابی دستگاه وجود ندارد.', 403, `LICENSE_${v1Status}`);
+    }
+
+    // Deactivate replaced device first so slot count reflects replacement and PK never collides
+    if (params.replaceDeviceId) {
+      db.prepare(
+        `UPDATE store_devices
+         SET is_active = 0, deactivated_reason = 'جایگزینی با دستگاه جدید', revoked_at = ?, last_seen_at = ?
+         WHERE device_id = ? AND store_id = ?`
+      ).run(now, now, params.replaceDeviceId, row.id);
+    }
+
+    const maxDevices = Math.max(1, Number(row.max_devices) || config.defaultMaxDevices);
+    const activeDevices = (
+      db
+        .prepare('SELECT COUNT(*) as c FROM store_devices WHERE store_id = ? AND is_active = 1')
+        .get(row.id) as { c: number }
+    ).c;
+    if (activeDevices >= maxDevices) {
+      throw new AppError(
+        `سقف مجاز تعداد دستگاه‌های فعال این فروشگاه (${maxDevices} دستگاه) تکمیل شده است.`,
+        403,
+        'MAX_DEVICES_REACHED'
+      );
     }
 
     const deviceToken = `dct_${crypto.randomBytes(24).toString('hex')}`;
     const deviceTokenHash = this.createDeviceTokenHash(deviceToken);
-    const newDeviceId = params.replaceDeviceId || `dev_${crypto.randomBytes(16).toString('hex')}`;
+    const newDeviceId = this.generateDeviceId();
 
-    if (params.deviceId) {
-      db.prepare(
-        `UPDATE store_devices SET device_token_hash = ?, machine_id = ?, device_name = ?, last_seen_at = ? WHERE device_id = ? AND store_id = ?`
-      ).run(deviceTokenHash, params.machineId, params.deviceName, now, params.deviceId, row.id);
-    } else {
-      db.prepare(
-        `INSERT INTO store_devices (device_id, store_id, machine_id, device_name, device_token_hash, app_version, created_at, last_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(newDeviceId, row.id, params.machineId, params.deviceName, deviceTokenHash, params.appVersion, now, now);
-    }
+    db.prepare(
+      `INSERT INTO store_devices (
+         device_id, store_id, machine_id, device_name, device_token_hash, app_version,
+         is_active, created_at, last_seen_at
+       ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`
+    ).run(newDeviceId, row.id, params.machineId, params.deviceName, deviceTokenHash, params.appVersion, now, now);
 
     db.prepare('UPDATE stores SET last_sync_at = ?, updated_at = ? WHERE id = ?').run(now, now, row.id);
 
@@ -1831,19 +2268,20 @@ export const centralService = {
       action: 'device_reactivate_v1',
       entityType: 'store',
       entityId: row.id,
-      details: `slug=${row.slug}, new_device_id=${newDeviceId}, replace=${Boolean(params.replaceDeviceId)}`,
+      details: `slug=${row.slug}, new_device_id=${newDeviceId}, replaced=${params.replaceDeviceId || ''}`,
       ipAddress: params.ipAddress,
     });
 
     return {
-      storeUuid,
-      storeName: row.name || undefined,
-      licenseId: `lic_${row.id}`,
-      deviceId: newDeviceId,
-      deviceToken,
-      licenseStatus: effective === 'active' ? 'ACTIVE' : effective,
-      licenseExpiresAt: row.license_expires_at || null,
-      registrationStatus: 'REGISTERED',
+      store_id: storeUuid,
+      store_name: row.name || undefined,
+      license_id: licenseId,
+      device_id: newDeviceId,
+      device_token: deviceToken,
+      license_status: v1Status,
+      license_expires_at: formatLicenseExpiresAtIso(row.license_expires_at),
+      registration_status: 'REGISTERED',
+      entitlement: buildSignedEntitlement(row, v1Status),
     };
   },
 
@@ -1854,7 +2292,10 @@ export const centralService = {
     deviceToken: string;
     reason: string;
     ipAddress: string;
-  }): { ok: boolean; status?: string } {
+  }): { ok: boolean; status: string } {
+    if (!params.deviceToken) {
+      throw new AppError('توکن دستگاه ارسال نشده است.', 401, 'DEVICE_TOKEN_MISSING');
+    }
     const db = getCentralDb();
     const now = new Date().toISOString();
     const row = this.findStoreByUuid(params.storeUuid);
@@ -1864,14 +2305,23 @@ export const centralService = {
 
     const deviceTokenHash = this.createDeviceTokenHash(params.deviceToken);
     const deviceRow = db
-      .prepare('SELECT device_id FROM store_devices WHERE device_id = ? AND store_id = ? AND device_token_hash = ? AND is_active = 1')
-      .get(params.deviceId, row.id, deviceTokenHash) as { device_id: string } | undefined;
+      .prepare('SELECT device_id, machine_id, device_token_hash, is_active FROM store_devices WHERE device_id = ? AND store_id = ?')
+      .get(params.deviceId, row.id) as
+      | { device_id: string; machine_id: string; device_token_hash: string; is_active: number }
+      | undefined;
 
-    if (!deviceRow) {
+    if (!deviceRow || !deviceRow.is_active || !safeCompareHexHashes(deviceRow.device_token_hash, deviceTokenHash)) {
       throw new AppError('توکن دستگاه معتبر نیست.', 401, 'INVALID_DEVICE_TOKEN');
     }
+    if (deviceRow.machine_id !== params.machineId) {
+      throw new AppError('شناسه نصب با دستگاه مطابقت ندارد.', 403, 'MACHINE_ID_MISMATCH');
+    }
 
-    db.prepare('UPDATE store_devices SET is_active = 0 WHERE device_id = ?').run(params.deviceId);
+    db.prepare(
+      `UPDATE store_devices
+       SET is_active = 0, deactivated_reason = ?, revoked_at = ?, last_seen_at = ?
+       WHERE device_id = ? AND store_id = ?`
+    ).run(params.reason, now, now, params.deviceId, row.id);
     db.prepare('UPDATE stores SET last_sync_at = ?, updated_at = ? WHERE id = ?').run(now, now, row.id);
 
     logCentralAudit({

@@ -14,7 +14,13 @@ import type {
 } from '../../shared/licensing.ts';
 
 function getBaseUrl(): string {
-  const raw = (process.env.LICENSE_API_BASE_URL ?? config.licensing.apiBaseUrl).trim().replace(/\/+$/, '');
+  const raw = (
+    process.env.SERVER_URL ||
+    process.env.LICENSE_API_BASE_URL ||
+    config.licensing.apiBaseUrl
+  )
+    .trim()
+    .replace(/\/+$/, '');
   return raw;
 }
 
@@ -35,7 +41,7 @@ function resolveEndpointUrl(endpointPath: string): string {
   const base = getBaseUrl();
   if (!base) {
     throw new AppError(
-      'آدرس سرویس مرکزی فعال‌سازی لایسنس (LICENSE_API_BASE_URL) هنوز تنظیم نشده است.',
+      'آدرس سرور مرکزی (SERVER_URL) هنوز تنظیم نشده است.',
       503,
       'LICENSE_API_NOT_CONFIGURED'
     );

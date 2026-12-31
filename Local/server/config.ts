@@ -38,7 +38,7 @@ export const config = {
   sessionTtlDays: 7,
   cookieName: 'shop_session',
   licensing: {
-    apiBaseUrl: (process.env.LICENSE_API_BASE_URL || '').trim().replace(/\/+$/, ''),
+    apiBaseUrl: (process.env.SERVER_URL || process.env.LICENSE_API_BASE_URL || '').trim().replace(/\/+$/, ''),
     publicKeyPem: (process.env.LICENSE_PUBLIC_KEY || '').replace(/\\n/g, '\n').trim(),
     offlineGraceDays: Math.max(1, Number(process.env.LICENSE_OFFLINE_GRACE_DAYS) || 7),
     requestTimeoutMs: Math.max(1000, Number(process.env.LICENSE_REQUEST_TIMEOUT_MS) || 12_000),

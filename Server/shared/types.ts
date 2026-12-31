@@ -1021,9 +1021,27 @@ export interface StoreHealthMetrics {
   dbSizeBytes: number;
 }
 
+export interface StoreDeviceInfo {
+  deviceId: string;
+  storeId: number;
+  machineId: string;
+  deviceName: string;
+  appVersion: string;
+  platform: string;
+  nodeVersion: string;
+  remoteAdminUsername: string | null;
+  isActive: boolean;
+  deactivatedReason: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
 export interface StoreSummary {
   id: number;
   slug: string;
+  storeUuid: string | null;
+  licenseId: string | null;
   name: string;
   ownerName: string;
   phone: string;
@@ -1036,6 +1054,8 @@ export interface StoreSummary {
   licenseExpiresAt: string;
   daysUntilExpiry: number;
   maxUsers: number;
+  maxDevices: number;
+  activeDeviceCount: number;
   apiKeyPrefix: string;
   backupCount: number;
   backupTotalBytes: number;

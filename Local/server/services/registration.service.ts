@@ -491,10 +491,14 @@ export const registrationService = {
 
       const ent = validateAndExtractEntitlement(response.entitlement, current.store_id);
       const now = new Date().toISOString();
+      const serverStatus: LicenseStatus = ent.statusFromEntitlement || response.license_status;
+      const isLicenseBlocked = serverStatus === 'SUSPENDED' || serverStatus === 'EXPIRED' || serverStatus === 'REVOKED';
       const nextStatus: LicenseStatus =
-        response.device_authorized === false
-          ? 'REVOKED'
-          : (ent.statusFromEntitlement || response.license_status);
+        isLicenseBlocked
+          ? serverStatus
+          : response.device_authorized === false
+            ? 'REVOKED'
+            : serverStatus;
 
       const updated = registrationRepo.updateFields({
         licenseStatus: nextStatus,
@@ -506,12 +510,20 @@ export const registrationService = {
         entitlementSignature: ent.entitlementSignature ?? current.entitlement_signature,
         entitlementVerifiedAt: ent.entitlementVerifiedAt ?? current.entitlement_verified_at,
         registrationStatus:
-          response.device_authorized === false ? 'REACTIVATION_REQUIRED' : current.registration_status,
+          response.device_authorized === false && !isLicenseBlocked
+            ? 'REACTIVATION_REQUIRED'
+            : serverStatus === 'REVOKED'
+              ? 'REACTIVATION_REQUIRED'
+              : current.registration_status,
         lastLicenseValidationAt: now,
         lastValidationError:
-          response.device_authorized === false
-            ? 'این دستگاه توسط سرویس مرکزی غیرفعال یا لغو شده است.'
-            : null,
+          serverStatus === 'SUSPENDED'
+            ? 'لایسنس این فروشگاه توسط سرویس مرکزی تعلیق شده است.'
+            : serverStatus === 'EXPIRED'
+              ? 'اعتبار لایسنس این فروشگاه به پایان رسیده است.'
+              : response.device_authorized === false || serverStatus === 'REVOKED'
+                ? 'این دستگاه توسط سرویس مرکزی غیرفعال یا لغو شده است.'
+                : null,
       });
 
       logAudit({
