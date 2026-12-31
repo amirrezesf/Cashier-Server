@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import { Button, Checkbox, Input, Modal, SegmentedControl, Spinner } from 'glisse';
 import { AlertTriangle, CheckCircle2, Eye, RotateCcw, TrendingDown, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
@@ -445,11 +446,12 @@ export function BulkPriceModal({
               <label className="text-[12px] font-medium text-[var(--app-text-muted)]">
                 {mode === 'percent' ? 'درصد تغییر (٪)' : `مبلغ تغییر (${unitLabel})`}
               </label>
-              <Input
+              <PriceInput
                 value={valueInput}
                 onValueChange={setValueInput}
-                placeholder={mode === 'percent' ? 'مثلاً ۱۰' : 'مثلاً ۵۰۰۰۰۰'}
-                dir="ltr"
+                delimited={mode === 'amount'}
+                allowDecimal={mode === 'percent'}
+                placeholder={mode === 'percent' ? 'مثلاً 10' : 'مثلاً 500,000'}
               />
             </div>
 

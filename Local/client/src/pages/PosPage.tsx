@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import { Button, Combobox, Input, Modal, SegmentedControl, Switch } from 'glisse';
 import {
   Barcode,
@@ -651,10 +652,8 @@ export function PosPage() {
                             />
                           </td>
                           <td className="px-2 py-2.5">
-                            <Input
+                            <PriceInput
                               size="sm"
-                              dir="ltr"
-                              className="text-right tabular-nums"
                               value={String(Math.round(l.unitPriceRial / divisor))}
                               onValueChange={(v) => {
                                 const n = parseNumberInput(v);
@@ -669,10 +668,10 @@ export function PosPage() {
                           </td>
                           <td className="px-2 py-2.5">
                             <div className="flex items-center gap-1">
-                              <Input
+                              <PriceInput
                                 size="sm"
-                                dir="ltr"
-                                className="text-right tabular-nums"
+                                delimited={l.discountType === 'amount'}
+                                allowDecimal={l.discountType === 'percent'}
                                 value={
                                   l.discountType === 'percent'
                                     ? String(l.discountValue)
@@ -765,10 +764,8 @@ export function PosPage() {
                   </div>
                   <div className="space-y-1">
                     <div className="text-[12px] font-medium text-[var(--lg-muted)]">پورسانت ({unitLabel})</div>
-                    <Input
+                    <PriceInput
                       size="sm"
-                      dir="ltr"
-                      className="text-right tabular-nums"
                       value={installerCommission}
                       onValueChange={setInstallerCommission}
                     />
@@ -791,10 +788,10 @@ export function PosPage() {
                       ]}
                     />
                   </div>
-                  <Input
+                  <PriceInput
                     size="sm"
-                    dir="ltr"
-                    className="text-right tabular-nums"
+                    delimited={totalDiscountType === 'amount'}
+                    allowDecimal={totalDiscountType === 'percent'}
                     value={totalDiscountValue}
                     onValueChange={setTotalDiscountValue}
                   />
@@ -807,11 +804,11 @@ export function PosPage() {
                   </div>
                   <div className="space-y-1">
                     <div className="text-[12px] text-[var(--lg-muted)]">ارسال</div>
-                    <Input size="sm" dir="ltr" className="text-right tabular-nums" value={deliveryFee} onValueChange={setDeliveryFee} />
+                    <PriceInput size="sm" value={deliveryFee} onValueChange={setDeliveryFee} />
                   </div>
                   <div className="space-y-1">
                     <div className="text-[12px] text-[var(--lg-muted)]">نصب</div>
-                    <Input size="sm" dir="ltr" className="text-right tabular-nums" value={installationFee} onValueChange={setInstallationFee} />
+                    <PriceInput size="sm" value={installationFee} onValueChange={setInstallationFee} />
                   </div>
                 </div>
               </div>

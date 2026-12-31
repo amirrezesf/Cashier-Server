@@ -27,9 +27,21 @@ function mapPublicInfo(row: RegistrationRow): RegistrationPublicInfo {
     graceDays: config.licensing.offlineGraceDays,
   });
 
+  const rawSlug = (row.store_slug || '').trim();
+  const storeSlug = rawSlug || null;
+  const apiBase = (process.env.SERVER_URL || process.env.LICENSE_API_BASE_URL || config.licensing.apiBaseUrl || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const panelUrl =
+    storeSlug && /^https?:\/\//i.test(apiBase)
+      ? `${apiBase}/login/${encodeURIComponent(storeSlug)}`
+      : null;
+
   return {
     storeId: row.store_id,
     storeName: row.store_name,
+    storeSlug,
+    panelUrl,
     licenseId: row.license_id,
     licenseKeyMasked: row.license_key_masked,
     machineId: row.machine_id,
@@ -207,6 +219,7 @@ export const registrationService = {
     const updated = registrationRepo.updateFields({
       storeId: response.store_id,
       storeName: response.store_name || current.store_name,
+      storeSlug: response.store_slug?.trim() || current.store_slug || '',
       licenseId: response.license_id,
       licenseKeyMasked: maskLicenseKey(input.licenseKey),
       deviceName: defaultDeviceName,
@@ -417,6 +430,7 @@ export const registrationService = {
 
     const now = new Date().toISOString();
     const updated = registrationRepo.updateFields({
+      storeSlug: response.store_slug?.trim() || current.store_slug || '',
       deviceId: response.device_id || current.device_id,
       remoteAdminUsername: response.remote_admin_username || input.username.trim(),
       licenseStatus: ent.statusFromEntitlement || response.license_status || current.license_status,
@@ -501,6 +515,7 @@ export const registrationService = {
             : serverStatus;
 
       const updated = registrationRepo.updateFields({
+        storeSlug: response.store_slug?.trim() || current.store_slug || '',
         licenseStatus: nextStatus,
         licenseExpiresAt:
           ent.expiresFromEntitlement !== undefined
@@ -629,6 +644,7 @@ export const registrationService = {
     const updated = registrationRepo.updateFields({
       storeId: response.store_id,
       storeName: response.store_name || current.store_name,
+      storeSlug: response.store_slug?.trim() || current.store_slug || '',
       licenseId: response.license_id,
       licenseKeyMasked: maskLicenseKey(input.licenseKey),
       deviceId: response.device_id,

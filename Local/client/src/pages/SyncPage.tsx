@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Input, Modal, SegmentedControl } from 'glisse';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import {
   AlertTriangle,
   ArchiveRestore,
@@ -26,7 +27,7 @@ import { GlassSelect } from '../components/ui/GlassSelect.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
 import { apiGet, apiRequest, buildQueryString } from '../lib/api.ts';
 import { formatJalali } from '../../../shared/jalali.ts';
-import { toPersianDigits } from '../../../shared/normalize.ts';
+import { parseNumberInput, toPersianDigits } from '../../../shared/normalize.ts';
 import {
   SYNC_BATCH_STATUS_LABELS,
   SYNC_HEALTH_LABELS,
@@ -431,7 +432,7 @@ export function SyncManagementPanel() {
       const payload: Record<string, unknown> = {
         sku: enqueueSku.trim(),
         name: enqueueName.trim(),
-        retailPriceRial: Number(enqueuePrice) || 0,
+        retailPriceRial: Math.max(0, Math.round(parseNumberInput(enqueuePrice) || 0)),
       };
       if (enqueueBarcode.trim()) {
         payload.barcodes = [{ barcode: enqueueBarcode.trim(), isPrimary: true, label: '' }];
@@ -1433,10 +1434,9 @@ export function SyncManagementPanel() {
           </div>
           <div className="space-y-1">
             <label className="block text-[12.5px] font-medium">قیمت مصرف‌کننده (ریال)</label>
-            <Input
+            <PriceInput
               value={enqueuePrice}
               onValueChange={setEnqueuePrice}
-              dir="ltr"
             />
           </div>
           <div className="space-y-1">

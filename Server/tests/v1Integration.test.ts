@@ -219,6 +219,8 @@ describe('Server <-> Local End-to-End API Integration (v1 Licensing, Entitlement
       '127.0.0.1'
     );
     expect(activated.storeId).toBe(storeA.storeUuid);
+    expect(activated.storeSlug).toBe(storeA.slug);
+    expect(activated.panelUrl).toBe(`${centralBaseUrl}/login/${storeA.slug}`);
     expect(isUuidV4(activated.storeId!)).toBe(true);
     expect(activated.licenseStatus).toBe('ACTIVE');
     expect(activated.registrationStatus).toBe('LICENSE_ACTIVATED');

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import { Button, Combobox, Input, Modal, SegmentedControl } from 'glisse';
 import { Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -523,10 +524,8 @@ export function InvoiceFormModal({
                         />
                       </td>
                       <td className="px-2 py-2">
-                        <Input
+                        <PriceInput
                           size="sm"
-                          dir="ltr"
-                          className="text-right tabular-nums"
                           value={String(Math.round(l.unitPriceRial / divisor))}
                           onValueChange={(v) => {
                             const n = parseNumberInput(v);
@@ -541,10 +540,10 @@ export function InvoiceFormModal({
                       </td>
                       <td className="px-2 py-2">
                         <div className="flex items-center gap-1">
-                          <Input
+                          <PriceInput
                             size="sm"
-                            dir="ltr"
-                            className="text-right tabular-nums"
+                            delimited={l.discountType === 'amount'}
+                            allowDecimal={l.discountType === 'percent'}
                             value={
                               l.discountType === 'percent'
                                 ? String(l.discountValue)
@@ -682,9 +681,9 @@ export function InvoiceFormModal({
                 <div className="text-[13px] font-medium text-[var(--lg-muted)]">
                   مقدار تخفیف کل ({totalDiscountType === 'percent' ? '٪' : unitLabel})
                 </div>
-                <Input
-                  dir="ltr"
-                  className="text-right tabular-nums"
+                <PriceInput
+                  delimited={totalDiscountType === 'amount'}
+                  allowDecimal={totalDiscountType === 'percent'}
                   value={totalDiscountValue}
                   onValueChange={setTotalDiscountValue}
                 />
@@ -698,22 +697,22 @@ export function InvoiceFormModal({
                 <>
                   <div className="space-y-1">
                     <div className="text-[13px] font-medium text-[var(--lg-muted)]">کرایه حمل خرید ({unitLabel})</div>
-                    <Input dir="ltr" className="text-right tabular-nums" value={freightCost} onValueChange={setFreightCost} />
+                    <PriceInput value={freightCost} onValueChange={setFreightCost} />
                   </div>
                   <div className="space-y-1">
                     <div className="text-[13px] font-medium text-[var(--lg-muted)]">سایر هزینه‌های خرید ({unitLabel})</div>
-                    <Input dir="ltr" className="text-right tabular-nums" value={otherCost} onValueChange={setOtherCost} />
+                    <PriceInput value={otherCost} onValueChange={setOtherCost} />
                   </div>
                 </>
               ) : (
                 <>
                   <div className="space-y-1">
                     <div className="text-[13px] font-medium text-[var(--lg-muted)]">هزینه ارسال ({unitLabel})</div>
-                    <Input dir="ltr" className="text-right tabular-nums" value={deliveryFee} onValueChange={setDeliveryFee} />
+                    <PriceInput value={deliveryFee} onValueChange={setDeliveryFee} />
                   </div>
                   <div className="space-y-1">
                     <div className="text-[13px] font-medium text-[var(--lg-muted)]">هزینه نصب ({unitLabel})</div>
-                    <Input dir="ltr" className="text-right tabular-nums" value={installationFee} onValueChange={setInstallationFee} />
+                    <PriceInput value={installationFee} onValueChange={setInstallationFee} />
                   </div>
                   <div className="space-y-1">
                     <div className="text-[13px] font-medium text-[var(--lg-muted)]">نصاب / واسطه</div>
@@ -727,9 +726,7 @@ export function InvoiceFormModal({
                   </div>
                   <div className="space-y-1">
                     <div className="text-[13px] font-medium text-[var(--lg-muted)]">پورسانت نصاب ({unitLabel})</div>
-                    <Input
-                      dir="ltr"
-                      className="text-right tabular-nums"
+                    <PriceInput
                       value={installerCommission}
                       onValueChange={setInstallerCommission}
                     />

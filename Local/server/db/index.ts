@@ -7,6 +7,7 @@ import { migration004 } from './migrations/004_phase4_accounting.ts';
 import { migration005 } from './migrations/005_bulk_price_batches.ts';
 import { migration006 } from './migrations/006_sync_management.ts';
 import { migration007 } from './migrations/007_licensing_and_registration.ts';
+import { migration008 } from './migrations/008_store_slug.ts';
 import { isoToJalali, jalaliMonthLength, jalaliToIsoDate, todayIsoDate } from '../../shared/jalali.ts';
 
 const allMigrations: MigrationV2[] = [
@@ -17,6 +18,7 @@ const allMigrations: MigrationV2[] = [
   migration005,
   migration006,
   migration007,
+  migration008,
 ];
 
 let dbInstance: DatabaseSync | null = null;

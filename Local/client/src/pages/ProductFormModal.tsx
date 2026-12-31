@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import { Button, Input, Modal, Switch } from 'glisse';
 import { GlassSelect } from '../components/ui/GlassSelect.tsx';
 import { CollapsibleDetails } from '../components/ui/CollapsibleDetails.tsx';
@@ -205,11 +206,9 @@ export function ProductFormModal({
 
           <div className="space-y-1">
             <div className="text-[13px] font-medium text-[var(--lg-muted)]">قیمت فروش ({unitLabel})</div>
-            <Input
+            <PriceInput
               value={retailPrice}
               onValueChange={setRetailPrice}
-              dir="ltr"
-              className="text-right"
               placeholder="0"
             />
           </div>
@@ -264,11 +263,9 @@ export function ProductFormModal({
               <div className="text-[13px] font-medium text-[var(--lg-muted)]">
                 قیمت همکار ({unitLabel})
               </div>
-              <Input
+              <PriceInput
                 value={colleaguePrice}
                 onValueChange={setColleaguePrice}
-                dir="ltr"
-                className="text-right"
                 placeholder="0"
               />
             </div>
@@ -277,11 +274,9 @@ export function ProductFormModal({
               <div className="text-[13px] font-medium text-[var(--lg-muted)]">
                 قیمت نصاب ({unitLabel})
               </div>
-              <Input
+              <PriceInput
                 value={installerPrice}
                 onValueChange={setInstallerPrice}
-                dir="ltr"
-                className="text-right"
                 placeholder="0"
               />
             </div>

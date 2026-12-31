@@ -8,6 +8,7 @@ export interface RegistrationRow {
   id: number;
   store_id: string | null;
   store_name: string;
+  store_slug: string;
   license_id: string | null;
   license_key_masked: string;
   machine_id: string;
@@ -57,6 +58,7 @@ export const registrationRepo = {
     patch: Partial<{
       storeId: string | null;
       storeName: string;
+      storeSlug: string;
       licenseId: string | null;
       licenseKeyMasked: string;
       deviceId: string | null;
@@ -83,6 +85,7 @@ export const registrationRepo = {
     const mapping: Array<[keyof typeof patch, string]> = [
       ['storeId', 'store_id'],
       ['storeName', 'store_name'],
+      ['storeSlug', 'store_slug'],
       ['licenseId', 'license_id'],
       ['licenseKeyMasked', 'license_key_masked'],
       ['deviceId', 'device_id'],

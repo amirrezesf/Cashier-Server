@@ -1659,6 +1659,8 @@ export const centralService = {
   }): {
     store_id: string;
     store_name?: string;
+    store_slug: string;
+    panel_path: string;
     license_id: string;
     license_status: V1LicenseStatus;
     license_expires_at: string | null;
@@ -1703,6 +1705,8 @@ export const centralService = {
     return {
       store_id: storeUuid,
       store_name: row.name || undefined,
+      store_slug: row.slug,
+      panel_path: `/login/${row.slug}`,
       license_id: licenseId,
       license_status: v1Status,
       license_expires_at: formatLicenseExpiresAtIso(row.license_expires_at),
@@ -1843,6 +1847,8 @@ export const centralService = {
     ipAddress: string;
   }): Promise<{
     store_id: string;
+    store_slug: string;
+    panel_path: string;
     machine_id: string;
     device_id: string;
     device_token: string;
@@ -1996,6 +2002,8 @@ export const centralService = {
 
     return {
       store_id: row.store_uuid!,
+      store_slug: row.slug,
+      panel_path: `/login/${row.slug}`,
       machine_id: params.machineId,
       device_id: deviceRecord.device_id,
       device_token: deviceToken,
@@ -2012,6 +2020,8 @@ export const centralService = {
     ipAddress: string;
   }): {
     store_id: string;
+    store_slug: string;
+    panel_path: string;
     license_id: string;
     license_status: V1LicenseStatus;
     license_expires_at: string | null;
@@ -2050,6 +2060,8 @@ export const centralService = {
 
     return {
       store_id: storeUuid,
+      store_slug: row.slug,
+      panel_path: `/login/${row.slug}`,
       license_id: licenseId,
       license_status: v1Status,
       license_expires_at: formatLicenseExpiresAtIso(row.license_expires_at),
@@ -2066,6 +2078,8 @@ export const centralService = {
     ipAddress: string;
   }): {
     store_id: string;
+    store_slug: string;
+    panel_path: string;
     license_id: string;
     license_status: V1LicenseStatus;
     license_expires_at: string | null;
@@ -2121,6 +2135,8 @@ export const centralService = {
 
     return {
       store_id: storeUuid,
+      store_slug: row.slug,
+      panel_path: `/login/${row.slug}`,
       license_id: licenseId,
       license_status: v1Status,
       license_expires_at: formatLicenseExpiresAtIso(row.license_expires_at),
@@ -2201,6 +2217,8 @@ export const centralService = {
   }): {
     store_id: string;
     store_name?: string;
+    store_slug: string;
+    panel_path: string;
     license_id: string;
     device_id: string;
     device_token: string;
@@ -2275,6 +2293,8 @@ export const centralService = {
     return {
       store_id: storeUuid,
       store_name: row.name || undefined,
+      store_slug: row.slug,
+      panel_path: `/login/${row.slug}`,
       license_id: licenseId,
       device_id: newDeviceId,
       device_token: deviceToken,

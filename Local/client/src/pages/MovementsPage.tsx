@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import { useSearchParams } from 'react-router-dom';
 import { Button, Combobox, Input, Modal, SearchField, Sheet } from 'glisse';
 import { GlassSelect } from '../components/ui/GlassSelect.tsx';
@@ -503,11 +504,9 @@ export function MovementsPage() {
                   <div className="text-[13px] font-medium text-[var(--lg-muted)]">
                     قیمت خرید واحد ({unitLabel})
                   </div>
-                  <Input
+                  <PriceInput
                     value={formCost}
                     onValueChange={setFormCost}
-                    dir="ltr"
-                    className="text-right tabular-nums"
                     placeholder="اختیاری"
                   />
                 </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import {
   Button,
   Input,
@@ -561,7 +562,7 @@ export function ChecksPage() {
             </div>
             <div className="space-y-1">
               <div className="text-[13px] font-medium text-[var(--lg-muted)]">مبلغ چک ({unitLabel}) *</div>
-              <Input value={amount} onValueChange={setAmount} dir="ltr" className="text-right tabular-nums" />
+              <PriceInput value={amount} onValueChange={setAmount} />
             </div>
             <JalaliDatePicker label="تاریخ سررسید *" value={dueDate} onChange={setDueDate} />
             <div className="sm:col-span-2 space-y-1">

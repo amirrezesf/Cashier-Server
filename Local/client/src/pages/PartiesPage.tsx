@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import { Link } from 'react-router-dom';
 import { Button, Input, Modal, SearchField, Sheet, Spinner, Switch } from 'glisse';
 import { Edit, Eye, FileSpreadsheet, Plus } from 'lucide-react';
@@ -392,22 +393,19 @@ export function PartiesPage() {
               </div>
               <div className="space-y-1">
                 <div className="text-[13px] font-medium text-[var(--lg-muted)]">سقف خرید اعتباری ({unitLabel})</div>
-                <Input
+                <PriceInput
                   value={creditLimit}
                   onValueChange={setCreditLimit}
-                  dir="ltr"
-                  className="text-right"
                 />
               </div>
               <div className="space-y-1">
                 <div className="text-[13px] font-medium text-[var(--lg-muted)]">
                   مانده قبلی ({unitLabel})
                 </div>
-                <Input
+                <PriceInput
                   value={openingBalance}
                   onValueChange={setOpeningBalance}
-                  dir="ltr"
-                  className="text-right"
+                  allowNegative
                 />
               </div>
               <div className="sm:col-span-2">

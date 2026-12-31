@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import { Button, Input, Menu, Modal, SegmentedControl, Spinner, Switch } from 'glisse';
 import {
   BookOpen,
@@ -734,7 +735,7 @@ export function AccountingPage() {
                 </div>
                 <div className="sm:col-span-2 space-y-1">
                   <div className="text-[12px] text-[var(--lg-muted)]">بدهکار ({unitLabel})</div>
-                  <Input
+                  <PriceInput
                     value={line.debitInput}
                     onValueChange={(v) =>
                       setMvLines((prev) =>
@@ -746,7 +747,7 @@ export function AccountingPage() {
                 </div>
                 <div className="sm:col-span-2 space-y-1">
                   <div className="text-[12px] text-[var(--lg-muted)]">بستانکار ({unitLabel})</div>
-                  <Input
+                  <PriceInput
                     value={line.creditInput}
                     onValueChange={(v) =>
                       setMvLines((prev) =>

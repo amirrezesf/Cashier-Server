@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import { useSearchParams } from 'react-router-dom';
 import {
   Button,
@@ -805,7 +806,7 @@ export function TreasuryPage() {
                   <>
                     <div className="space-y-1">
                       <div className="text-xs font-medium text-[var(--lg-muted)]">مبلغ شمارش‌شده ({unitLabel})</div>
-                      <Input value={countedInput} onValueChange={setCountedInput} dir="ltr" className="text-right tabular-nums" />
+                      <PriceInput value={countedInput} onValueChange={setCountedInput} />
                     </div>
                     {closePreview && (
                       <div className="flex items-center justify-between text-xs rounded-lg border border-[var(--app-border)] px-3 py-2">
@@ -897,7 +898,7 @@ export function TreasuryPage() {
             </div>
             <div className="space-y-1">
               <div className="text-[13px] font-medium text-[var(--lg-muted)]">موجودی اول دوره ({unitLabel})</div>
-              <Input value={accOpening} onValueChange={setAccOpening} dir="ltr" className="text-right tabular-nums" />
+              <PriceInput value={accOpening} onValueChange={setAccOpening} allowNegative />
             </div>
           </div>
 
@@ -964,7 +965,7 @@ export function TreasuryPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <div className="text-[13px] font-medium text-[var(--lg-muted)]">مبلغ ({unitLabel}) *</div>
-              <Input value={payAmount} onValueChange={setPayAmount} dir="ltr" className="text-right tabular-nums" />
+              <PriceInput value={payAmount} onValueChange={setPayAmount} />
             </div>
             <div className="space-y-1">
               <div className="text-[13px] font-medium text-[var(--lg-muted)]">صندوق / حساب *</div>
@@ -1056,7 +1057,7 @@ export function TreasuryPage() {
             </div>
             <div className="sm:col-span-2 space-y-1">
               <div className="text-[13px] font-medium text-[var(--lg-muted)]">مبلغ ({unitLabel}) *</div>
-              <Input value={trAmount} onValueChange={setTrAmount} dir="ltr" className="text-right tabular-nums" />
+              <PriceInput value={trAmount} onValueChange={setTrAmount} />
             </div>
           </div>
 

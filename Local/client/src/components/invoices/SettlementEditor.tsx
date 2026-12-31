@@ -1,4 +1,5 @@
 import { Button, Input } from 'glisse';
+import { PriceInput } from '../ui/PriceInput.tsx';
 import { Plus, Trash2 } from 'lucide-react';
 import { GlassSelect } from '../ui/GlassSelect.tsx';
 import { JalaliDatePicker } from '../ui/JalaliDatePicker.tsx';
@@ -187,10 +188,8 @@ export function SettlementEditor({
 
                 <div className="sm:col-span-4 space-y-1">
                   <div className="text-[12px] font-medium text-[var(--lg-muted)]">مبلغ ({unitLabel})</div>
-                  <Input
+                  <PriceInput
                     size="sm"
-                    dir="ltr"
-                    className="text-right tabular-nums"
                     value={row.amountRial ? String(Math.round(row.amountRial / divisor)) : ''}
                     onValueChange={(v) => {
                       const n = parseNumberInput(v);

@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  ExternalLink,
   KeyRound,
   RefreshCw,
   RotateCcw,
@@ -46,12 +47,15 @@ function ReadOnlyIdRow({
   label,
   value,
   hint,
+  href,
 }: {
   label: string;
   value: string | null | undefined;
   hint?: string;
+  href?: string | null;
 }) {
   const [copied, setCopied] = useState(false);
+  const safeHref = href && /^https?:\/\//i.test(href) ? href : null;
 
   const handleCopy = async () => {
     if (!value) return;
@@ -69,20 +73,45 @@ function ReadOnlyIdRow({
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)]/60 px-4 py-3">
       <div className="min-w-0">
         <div className="text-[12.5px] font-medium text-[var(--app-text-muted)]">{label}</div>
-        <div className="mt-0.5 break-all font-mono text-[13px] font-semibold text-[var(--app-text)]" dir="ltr">
-          {value || 'ثبت نشده'}
-        </div>
+        {safeHref && value ? (
+          <a
+            href={safeHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-0.5 block break-all font-mono text-[13px] font-semibold text-[var(--app-accent)] hover:underline"
+            dir="ltr"
+          >
+            {value}
+          </a>
+        ) : (
+          <div className="mt-0.5 break-all font-mono text-[13px] font-semibold text-[var(--app-text)]" dir="ltr">
+            {value || 'ثبت نشده'}
+          </div>
+        )}
         {hint && <div className="mt-0.5 text-[11.5px] text-[var(--app-text-muted)]">{hint}</div>}
       </div>
       {value && (
-        <Button
-          variant="glass"
-          size="sm"
-          icon={copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          onClick={() => void handleCopy()}
-        >
-          {copied ? 'کپی شد' : 'کپی'}
-        </Button>
+        <div className="flex items-center gap-2">
+          {safeHref && (
+            <a
+              href={safeHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-[12.5px] font-medium text-[var(--app-text)] transition hover:bg-[var(--app-surface-subtle)]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              باز کردن پنل
+            </a>
+          )}
+          <Button
+            variant="glass"
+            size="sm"
+            icon={copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            onClick={() => void handleCopy()}
+          >
+            {copied ? 'کپی شد' : 'کپی'}
+          </Button>
+        </div>
       )}
     </div>
   );
@@ -224,7 +253,7 @@ export function StoreRegistrationCard() {
               <div className="flex items-start gap-2.5 rounded-xl border border-[var(--app-warning)]/40 bg-[var(--app-warning-bg)] p-3.5 text-[13px] text-[var(--app-warning)]">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
-                  آدرس سرویس مرکزی فعال‌سازی لایسنس (<code dir="ltr">LICENSE_API_BASE_URL</code>) هنوز در تنظیمات سرور تعریف نشده است. تا زمان اتصال به سرویس مرکزی، عملیات آنلاین لایسنس در دسترس نخواهد بود.
+                  آدرس سرویس مرکزی فعال‌سازی لایسنس (<code dir="ltr">SERVER_URL</code>) هنوز در تنظیمات سرور تعریف نشده است. تا زمان اتصال به سرویس مرکزی، عملیات آنلاین لایسنس در دسترس نخواهد بود.
                 </span>
               </div>
             )}
@@ -253,6 +282,18 @@ export function StoreRegistrationCard() {
             </div>
 
             <div className="space-y-2.5">
+              <ReadOnlyIdRow
+                label="لینک پنل آنلاین فروشگاه"
+                value={info.panelUrl}
+                href={info.panelUrl}
+                hint={
+                  info.panelUrl
+                    ? 'برای ورود از راه دور به پنل فروشگاه در سرور مرکزی از این لینک استفاده کنید.'
+                    : info.storeId && info.apiConfigured
+                      ? 'برای دریافت لینک پنل، روی دکمه «بررسی وضعیت لایسنس» کلیک کنید.'
+                      : 'پس از اتصال به سرور مرکزی و فعال‌سازی لایسنس نمایش داده می‌شود.'
+                }
+              />
               <ReadOnlyIdRow
                 label="شناسه دائمی فروشگاه (Store ID)"
                 value={info.storeId}

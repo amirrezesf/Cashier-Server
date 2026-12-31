@@ -50,6 +50,8 @@ export interface SignedEntitlementEnvelope {
 export interface RegistrationPublicInfo {
   storeId: string | null;
   storeName: string;
+  storeSlug: string | null;
+  panelUrl: string | null;
   licenseId: string | null;
   licenseKeyMasked: string;
   machineId: string;
@@ -89,6 +91,8 @@ export interface CentralActivateLicenseRequest {
 export interface CentralActivateLicenseResponse {
   store_id: string;
   store_name?: string;
+  store_slug?: string;
+  panel_path?: string;
   license_id: string;
   license_status: LicenseStatus;
   license_expires_at: string | null;
@@ -125,6 +129,8 @@ export interface CentralRemoteAdminRequest {
 
 export interface CentralRemoteAdminResponse {
   store_id: string;
+  store_slug?: string;
+  panel_path?: string;
   machine_id: string;
   device_id?: string;
   device_token: string;
@@ -137,6 +143,8 @@ export interface CentralRemoteAdminResponse {
 
 export interface CentralValidateLicenseResponse {
   store_id: string;
+  store_slug?: string;
+  panel_path?: string;
   license_id: string;
   license_status: LicenseStatus;
   license_expires_at: string | null;
@@ -156,6 +164,8 @@ export interface CentralReactivateRequest {
 export interface CentralReactivateResponse {
   store_id: string;
   store_name?: string;
+  store_slug?: string;
+  panel_path?: string;
   license_id: string;
   device_id: string;
   device_token: string;

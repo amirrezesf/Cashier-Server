@@ -122,3 +122,45 @@ export function formatNumber(
   });
   return options?.persianDigits === false ? formatted : toPersianDigits(formatted);
 }
+
+/**
+ * Formats a numeric price string with thousands delimiters (commas) while preserving
+ * editing states like trailing decimal points, leading minus signs, or empty strings.
+ */
+export function formatPriceInput(
+  input: string | number | null | undefined,
+  options?: { allowNegative?: boolean; allowDecimal?: boolean }
+): string {
+  if (input === null || input === undefined) return '';
+  const allowNegative = options?.allowNegative ?? false;
+  const allowDecimal = options?.allowDecimal ?? false;
+
+  let cleaned = normalizeDigits(String(input))
+    .replace(/[٬,،\s_]/g, '')
+    .replace(/٫/g, '.');
+
+  if (!cleaned) return '';
+
+  const isNegative = allowNegative && cleaned.startsWith('-');
+  cleaned = cleaned.replace(/-/g, '');
+
+  if (allowDecimal) {
+    cleaned = cleaned.replace(/[^\d.]/g, '');
+    const dotIdx = cleaned.indexOf('.');
+    const intRaw = dotIdx >= 0 ? cleaned.slice(0, dotIdx) : cleaned;
+    const decRaw = dotIdx >= 0 ? cleaned.slice(dotIdx + 1).replace(/\./g, '') : '';
+    const hasDot = dotIdx >= 0;
+
+    if (!intRaw && !hasDot) return isNegative ? '-' : '';
+    const intNormalized = intRaw.replace(/^0+(?=\d)/, '');
+    const grouped = (intNormalized || (hasDot ? '0' : '')).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return `${isNegative ? '-' : ''}${grouped}${hasDot ? `.${decRaw}` : ''}`;
+  }
+
+  cleaned = cleaned.replace(/\D/g, '');
+  if (!cleaned) return isNegative ? '-' : '';
+  const intNormalized = cleaned.replace(/^0+(?=\d)/, '');
+  const grouped = intNormalized.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${isNegative ? '-' : ''}${grouped}`;
+}
+

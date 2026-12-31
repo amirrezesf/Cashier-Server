@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { PriceInput } from '../components/ui/PriceInput.tsx';
 import {
   Button,
   Dialog,
@@ -496,11 +497,11 @@ export function InstallmentsPage() {
             </div>
             <div className="space-y-1">
               <div className="text-[13px] font-medium text-[var(--lg-muted)]">مبلغ کل قرارداد ({unitLabel}) *</div>
-              <Input value={principal} onValueChange={setPrincipal} dir="ltr" className="text-right tabular-nums" />
+              <PriceInput value={principal} onValueChange={setPrincipal} />
             </div>
             <div className="space-y-1">
               <div className="text-[13px] font-medium text-[var(--lg-muted)]">پیش‌پرداخت ({unitLabel})</div>
-              <Input value={downPayment} onValueChange={setDownPayment} dir="ltr" className="text-right tabular-nums" />
+              <PriceInput value={downPayment} onValueChange={setDownPayment} />
             </div>
             {(parseNumberInput(downPayment) || 0) > 0 && (
               <div className="sm:col-span-2 space-y-1">
@@ -541,7 +542,12 @@ export function InstallmentsPage() {
                   <div className="text-[13px] font-medium text-[var(--lg-muted)]">
                     {surchargeType === 'amount' ? `مبلغ کارمزد (${unitLabel})` : 'درصد کارمزد (٪)'}
                   </div>
-                  <Input value={surchargeValue} onValueChange={setSurchargeValue} dir="ltr" className="text-right tabular-nums" />
+                  <PriceInput
+                    value={surchargeValue}
+                    onValueChange={setSurchargeValue}
+                    delimited={surchargeType === 'amount'}
+                    allowDecimal={surchargeType !== 'amount'}
+                  />
                 </div>
               )}
               <div className="sm:col-span-2">
@@ -698,7 +704,7 @@ export function InstallmentsPage() {
         <div className="w-full max-w-md space-y-4">
           <div className="space-y-1">
             <div className="text-[13px] font-medium text-[var(--lg-muted)]">مبلغ پرداختی ({unitLabel}) *</div>
-            <Input value={payAmount} onValueChange={setPayAmount} dir="ltr" className="text-right tabular-nums" />
+            <PriceInput value={payAmount} onValueChange={setPayAmount} />
           </div>
           <div className="space-y-1">
             <div className="text-[13px] font-medium text-[var(--lg-muted)]">حساب دریافت وجه *</div>
