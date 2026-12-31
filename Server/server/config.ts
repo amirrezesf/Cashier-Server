@@ -1,0 +1,48 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const rootDir = process.cwd();
+const rawDbPath = process.env.DB_PATH || './data/shop.db';
+const rawBackupDir = process.env.BACKUP_DIR || './data/backups';
+const rawUploadsDir = process.env.UPLOADS_DIR || './data/uploads';
+const rawCentralDbPath = process.env.CENTRAL_DB_PATH || './data/central.db';
+const rawStoresDir = process.env.STORES_DIR || './data/stores';
+const rawStoreBackupsDir = process.env.STORE_BACKUPS_DIR || './data/store-backups';
+
+export const config = {
+  port: Number(process.env.PORT) || 3000,
+  dbPath: path.resolve(rootDir, rawDbPath),
+  backupDir: path.resolve(rootDir, rawBackupDir),
+  uploadsDir: path.resolve(rootDir, rawUploadsDir),
+  centralDbPath: path.resolve(rootDir, rawCentralDbPath),
+  storesDir: path.resolve(rootDir, rawStoresDir),
+  storeBackupsDir: path.resolve(rootDir, rawStoreBackupsDir),
+  ownerUsername: process.env.OWNER_USERNAME || 'owner',
+  ownerPassword: process.env.OWNER_PASSWORD || '',
+  sessionSecret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
+  isProduction: process.env.NODE_ENV === 'production',
+  dailyBackupKeepCount: 14,
+  storeBackupKeepCount: 20,
+  sessionTtlDays: 7,
+  cookieName: 'shop_session',
+  ownerCookieName: 'central_owner_session',
+  sms: {
+    provider: process.env.SMS_PROVIDER || 'log',
+    apiKey: process.env.SMS_API_KEY || '',
+    senderNumber: process.env.SMS_SENDER_NUMBER || '',
+    baseUrl: process.env.SMS_BASE_URL || '',
+  },
+};
+
+export function ensureDirectories(): void {
+  fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
+  fs.mkdirSync(config.backupDir, { recursive: true });
+  fs.mkdirSync(config.uploadsDir, { recursive: true });
+  fs.mkdirSync(path.dirname(config.centralDbPath), { recursive: true });
+  fs.mkdirSync(config.storesDir, { recursive: true });
+  fs.mkdirSync(config.storeBackupsDir, { recursive: true });
+}

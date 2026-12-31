@@ -1,0 +1,15 @@
+{
+  "type": "stdio",
+  "command": "C:\\Users\\ecour\\AppData\\Local\\Programs\\Open Design\\Open Design.exe",
+  "args": [
+    "C:\\Users\\ecour\\AppData\\Local\\Programs\\Open Design\\resources\\app\\prebundled\\daemon\\daemon-cli.mjs",
+    "mcp"
+  ],
+  "env": {
+    "OD_DATA_DIR": "C:\\Users\\ecour\\AppData\\Roaming\\Open Design\\namespaces\\release-stable-win\\data",
+    "OD_SIDECAR_CLIENT_ENDPOINT": "\\\\.\\pipe\\open-design-sidecar-07b2dc50f3e74a6e27b6bf6697ad1699",
+    "OD_MCP_BOOTSTRAP_COMMAND": "C:\\Users\\ecour\\AppData\\Local\\Programs\\Open Design\\Open Design.exe",
+    "OD_MCP_BOOTSTRAP_ARGS": "[\"--headless\"]",
+    "ELECTRON_RUN_AS_NODE": "1"
+  }
+}
