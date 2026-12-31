@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { config } from '../config.ts';
 import type { LicenseStatus, SignedEntitlementEnvelope } from '../../shared/licensing.ts';
 
@@ -45,9 +47,28 @@ function normalizePemKey(raw: string, label: 'PUBLIC KEY'): string {
   return cleaned;
 }
 
-function getConfiguredPublicKey(): string {
+function getConfiguredPublicKey(): { pem: string; error?: string } {
+  const keyPathRaw = (process.env.LICENSE_PUBLIC_KEY_PATH ?? '').trim() || config.licensing.publicKeyPath;
+  if (keyPathRaw) {
+    const resolvedPath = path.resolve(process.cwd(), keyPathRaw);
+    try {
+      const fileContent = fs.readFileSync(resolvedPath, 'utf8');
+      const normalized = normalizePemKey(fileContent, 'PUBLIC KEY');
+      if (!normalized) {
+        return { pem: '', error: `فایل کلید عمومی لایسنس خالی است (${resolvedPath}).` };
+      }
+      return { pem: normalized };
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'file read error';
+      return {
+        pem: '',
+        error: `خواندن فایل کلید عمومی (LICENSE_PUBLIC_KEY_PATH) ناموفق بود: ${resolvedPath} (${detail})`,
+      };
+    }
+  }
+
   const raw = process.env.LICENSE_PUBLIC_KEY ?? config.licensing.publicKeyPem;
-  return normalizePemKey(raw, 'PUBLIC KEY');
+  return { pem: normalizePemKey(raw, 'PUBLIC KEY') };
 }
 
 export function verifySignedEntitlement(
@@ -62,11 +83,14 @@ export function verifySignedEntitlement(
     return { ok: false, reason: 'شناسه فروشگاه داخل مجوز لایسنس با شناسه فروشگاه ثبت‌شده مطابقت ندارد.' };
   }
 
-  const publicKeyPem = getConfiguredPublicKey();
+  const { pem: publicKeyPem, error: keyLoadError } = getConfiguredPublicKey();
+  if (keyLoadError) {
+    return { ok: false, reason: keyLoadError };
+  }
   if (!publicKeyPem) {
     return {
       ok: false,
-      reason: 'کلید عمومی بررسی امضای لایسنس (LICENSE_PUBLIC_KEY) تنظیم نشده است.',
+      reason: 'کلید عمومی بررسی امضای لایسنس (LICENSE_PUBLIC_KEY_PATH یا LICENSE_PUBLIC_KEY) تنظیم نشده است.',
     };
   }
 
@@ -77,7 +101,7 @@ export function verifySignedEntitlement(
     const detail = err instanceof Error ? err.message : 'invalid key format';
     return {
       ok: false,
-      reason: `فرمت کلید عمومی (LICENSE_PUBLIC_KEY) در فایل .env نامعتبر است (${detail}). کلید عمومی سرور مرکزی را بدون کاراکتر اضافی و به فرمت PEM وارد کنید.`,
+      reason: `فرمت کلید عمومی (LICENSE_PUBLIC_KEY_PATH یا LICENSE_PUBLIC_KEY) نامعتبر است (${detail}). کلید عمومی سرور مرکزی را بدون کاراکتر اضافی و به فرمت PEM وارد کنید.`,
     };
   }
 

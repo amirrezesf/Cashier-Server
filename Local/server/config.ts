@@ -40,6 +40,9 @@ export const config = {
   licensing: {
     apiBaseUrl: (process.env.SERVER_URL || process.env.LICENSE_API_BASE_URL || '').trim().replace(/\/+$/, ''),
     publicKeyPem: (process.env.LICENSE_PUBLIC_KEY || '').replace(/\\n/g, '\n').trim(),
+    publicKeyPath: (process.env.LICENSE_PUBLIC_KEY_PATH || '').trim()
+      ? path.resolve(rootDir, (process.env.LICENSE_PUBLIC_KEY_PATH || '').trim())
+      : '',
     offlineGraceDays: Math.max(1, Number(process.env.LICENSE_OFFLINE_GRACE_DAYS) || 7),
     requestTimeoutMs: Math.max(1000, Number(process.env.LICENSE_REQUEST_TIMEOUT_MS) || 12_000),
     requireLicenseInSetup: process.env.REQUIRE_LICENSE_ACTIVATION === 'true',
