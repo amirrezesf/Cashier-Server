@@ -18,9 +18,36 @@ export function serializeCanonicalPayload(payload: unknown): string {
   return JSON.stringify(canonicalize(payload));
 }
 
+function normalizePemKey(raw: string, label: 'PUBLIC KEY'): string {
+  let cleaned = raw.trim();
+  // Strip accidental surrounding quotes from .env or UI copy-paste
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  // Convert double-escaped or single-escaped newlines and CRLF to LF
+  cleaned = cleaned.replace(/\\\\n/g, '\n').replace(/\\n/g, '\n').replace(/\\r/g, '').replace(/\r\n?/g, '\n').trim();
+
+  // Handle single-line PEM where newlines became spaces:
+  // "-----BEGIN PUBLIC KEY----- MCow... -----END PUBLIC KEY-----"
+  const beginMarker = `-----BEGIN ${label}-----`;
+  const endMarker = `-----END ${label}-----`;
+  if (cleaned.includes(beginMarker) && cleaned.includes(endMarker)) {
+    const start = cleaned.indexOf(beginMarker) + beginMarker.length;
+    const end = cleaned.indexOf(endMarker);
+    const body = cleaned.slice(start, end).replace(/\s+/g, '');
+    const lines = body.match(/.{1,64}/g) || [];
+    return `${beginMarker}\n${lines.join('\n')}\n${endMarker}`;
+  }
+
+  return cleaned;
+}
+
 function getConfiguredPublicKey(): string {
   const raw = process.env.LICENSE_PUBLIC_KEY ?? config.licensing.publicKeyPem;
-  return raw.replace(/\\n/g, '\n').trim();
+  return normalizePemKey(raw, 'PUBLIC KEY');
 }
 
 export function verifySignedEntitlement(
@@ -43,8 +70,18 @@ export function verifySignedEntitlement(
     };
   }
 
+  let keyObject: crypto.KeyObject;
   try {
-    const keyObject = crypto.createPublicKey(publicKeyPem);
+    keyObject = crypto.createPublicKey(publicKeyPem);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'invalid key format';
+    return {
+      ok: false,
+      reason: `فرمت کلید عمومی (LICENSE_PUBLIC_KEY) در فایل .env نامعتبر است (${detail}). کلید عمومی سرور مرکزی را بدون کاراکتر اضافی و به فرمت PEM وارد کنید.`,
+    };
+  }
+
+  try {
     const data = Buffer.from(serializeCanonicalPayload(envelope.payload), 'utf8');
     const sig = Buffer.from(envelope.signature, 'base64');
 
