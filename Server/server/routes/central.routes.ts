@@ -2,6 +2,9 @@ import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { centralService } from '../services/central.service.ts';
+import { serverEventSyncService } from '../services/eventSync.service.ts';
+import { resolveStoreDbPath } from '../db/central.ts';
+import { syncPushEventsRequestSchema } from '../../shared/eventSync.ts';
 import { extractIp, requireOwner } from '../middleware/auth.ts';
 import { asyncHandler } from '../middleware/errorHandler.ts';
 import { clearOwnerSessionCookie, setOwnerSessionCookie } from '../utils/session.ts';
@@ -110,7 +113,7 @@ async function handleSyncBackupUpload(req: import('express').Request, res: impor
   if (!req.file) {
     throw new AppError('فایل پشتیبان (.db) ارسال نشده است.', 400, 'BACKUP_FILE_REQUIRED');
   }
-  const restoreImmediately = String(req.body?.restore || 'true') === 'true';
+  const restoreImmediately = String(req.body?.restore ?? 'false') === 'true';
   const note = String(req.body?.note || 'ارسال خودکار از کامپیوتر فروشگاه').trim();
   const created = await centralService.uploadStoreBackup(
     store.id,
@@ -654,4 +657,52 @@ v1LicensingRouter.post(
   '/sync/backup',
   dbUpload.single('file'),
   asyncHandler(handleSyncBackupUpload)
+);
+
+// 10. POST /v1/sync/events/push — apply conflict-free events from Local PC (Bearer device_token)
+v1LicensingRouter.post(
+  '/sync/events/push',
+  asyncHandler((req, res) => {
+    const bearerToken = extractBearerToken(req);
+    if (!bearerToken) {
+      throw new AppError('هدر Authorization (Bearer device_token) الزامی است.', 401, 'SYNC_AUTH_REQUIRED');
+    }
+    const verified = centralService.verifyDeviceToken(bearerToken);
+    if (!verified) {
+      throw new AppError('توکن دستگاه برای همگام‌سازی نامعتبر یا غیرفعال است.', 401, 'INVALID_DEVICE_TOKEN');
+    }
+    const parsed = syncPushEventsRequestSchema.parse(req.body ?? {});
+    const result = serverEventSyncService.pushEventsFromDevice({
+      storeId: verified.store.id,
+      storeSlug: verified.store.slug,
+      storeDbPath: resolveStoreDbPath(verified.store.db_filename),
+      deviceId: verified.deviceId,
+      events: parsed.events,
+    });
+    res.json(result);
+  })
+);
+
+// 11. GET /v1/sync/events/pull — pull online warehouse/catalog events since cursor (Bearer device_token)
+v1LicensingRouter.get(
+  '/sync/events/pull',
+  asyncHandler((req, res) => {
+    const bearerToken = extractBearerToken(req);
+    if (!bearerToken) {
+      throw new AppError('هدر Authorization (Bearer device_token) الزامی است.', 401, 'SYNC_AUTH_REQUIRED');
+    }
+    const verified = centralService.verifyDeviceToken(bearerToken);
+    if (!verified) {
+      throw new AppError('توکن دستگاه برای همگام‌سازی نامعتبر یا غیرفعال است.', 401, 'INVALID_DEVICE_TOKEN');
+    }
+    const sinceSeq = Math.max(0, Number(req.query.sinceSeq) || 0);
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+    const result = serverEventSyncService.pullEventsForDevice({
+      storeId: verified.store.id,
+      deviceId: verified.deviceId,
+      sinceSeq,
+      limit,
+    });
+    res.json(result);
+  })
 );

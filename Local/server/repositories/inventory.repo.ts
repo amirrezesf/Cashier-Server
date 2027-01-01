@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { getDb } from '../db/index.ts';
 import type { MovementType, PaginatedResult, StockMovement } from '../../shared/types.ts';
 import { paginateResult, type ListQuery } from '../utils/query.ts';
+import { eventSyncService } from '../services/eventSync.service.ts';
 
 interface MovementRow {
   id: number;
@@ -79,6 +80,7 @@ export const inventoryRepo = {
     },
     db: DatabaseSync = getDb()
   ): number {
+    const createdAt = new Date().toISOString();
     const res = db
       .prepare(
         `INSERT INTO stock_movements (
@@ -98,8 +100,20 @@ export const inventoryRepo = {
         data.note ?? '',
         data.movementDate,
         data.createdBy,
-        new Date().toISOString()
+        createdAt
       );
+    eventSyncService.enqueueStockMovement(db, {
+      productId: data.productId,
+      warehouseId: data.warehouseId,
+      movementType: data.movementType,
+      quantity: data.quantity,
+      unitCostRial: data.unitCostRial ?? null,
+      referenceType: data.referenceType ?? null,
+      batchId: data.batchId ?? null,
+      note: data.note ?? '',
+      movementDate: data.movementDate,
+      createdAt,
+    });
     return Number(res.lastInsertRowid);
   },
 

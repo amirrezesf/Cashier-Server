@@ -1,6 +1,8 @@
+import { getDb } from '../db/index.ts';
 import { categoriesRepo } from '../repositories/categories.repo.ts';
 import { AppError } from '../utils/errors.ts';
 import { logAudit } from './audit.service.ts';
+import { eventSyncService } from './eventSync.service.ts';
 import type { AuthUser, Category } from '../../shared/types.ts';
 
 export const categoriesService = {
@@ -19,6 +21,7 @@ export const categoriesService = {
     }
     const created = categoriesRepo.create({ name: input.name, parentId, sortOrder: input.sortOrder });
     logAudit({ actor, action: 'create', entityType: 'category', entityId: created.id, after: created, ipAddress });
+    eventSyncService.enqueueCategorySnapshot(getDb(), created.id);
     return created;
   },
 
@@ -54,6 +57,7 @@ export const categoriesService = {
       after: updated,
       ipAddress,
     });
+    eventSyncService.enqueueCategorySnapshot(getDb(), updated.id);
     return updated;
   },
 

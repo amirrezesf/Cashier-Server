@@ -47,6 +47,7 @@ import {
   type SyncStatusSummary,
 } from '../../../shared/sync.ts';
 import type { PaginatedResult } from '../../../shared/types.ts';
+import type { EventSyncStatus } from '../../../shared/eventSync.ts';
 
 type AdvancedTab = 'requests' | 'batches' | 'history' | 'restorePoints' | 'logs';
 
@@ -110,6 +111,164 @@ function prettyJson(raw: string | null): string {
 function shortId(id: string | null): string {
   if (!id) return '—';
   return id.length > 12 ? `${id.slice(0, 8)}…` : id;
+}
+
+function LiveEventSyncCard() {
+  const [live, setLive] = useState<EventSyncStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const loadLive = useCallback(async () => {
+    try {
+      const res = await apiRequest<EventSyncStatus>('/api/sync/events/status');
+      setLive(res);
+    } catch {
+      // Silent refresh failure — status card shows offline state gracefully
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLive();
+    const timer = window.setInterval(() => void loadLive(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [loadLive]);
+
+  const handleSyncNow = async () => {
+    setBusy(true);
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        pushed: number;
+        applied: number;
+        duplicates: number;
+        failed: number;
+        error?: string;
+        status: EventSyncStatus;
+      }>('/api/sync/events/sync-now', { method: 'POST' });
+      setLive(res.status);
+      if (res.ok) {
+        toast.success(
+          res.pushed + res.applied > 0
+            ? `همگام‌سازی انجام شد (${toPersianDigits(res.pushed)} ارسال، ${toPersianDigits(res.applied)} دریافت).`
+            : 'تمام تغییرات کالا و انبار همگام است.'
+        );
+      } else if (res.error) {
+        toast.error(res.error);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'همگام‌سازی زنده ناموفق بود.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRetryFailed = async () => {
+    setBusy(true);
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        queued: number;
+        pushed: number;
+        applied: number;
+        error?: string;
+        status: EventSyncStatus;
+      }>('/api/sync/events/retry-failed', { method: 'POST' });
+      setLive(res.status);
+      if (res.ok) {
+        toast.success(`${toPersianDigits(res.queued)} رویداد ناموفق دوباره ارسال شد.`);
+      } else if (res.error) {
+        toast.error(res.error);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'تلاش مجدد ناموفق بود.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const ready = Boolean(live?.configured && live?.hasDeviceToken);
+
+  return (
+    <Card>
+      <CardHeader
+        title="همگام‌سازی زنده دوطرفه (انبار و کالا)"
+        subtitle="فروش، گردش موجودی، انتقال بین انبارها، کالاها و دسته‌بندی‌ها به‌صورت خودکار و بدون بازنویسی فایل کامل با سرور مرکزی تبادل می‌شوند."
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            {!live ? null : !live.configured ? (
+              <Badge tone="warning">آدرس سرور مرکزی تنظیم نشده</Badge>
+            ) : !live.hasDeviceToken ? (
+              <Badge tone="warning">دستگاه ثبت/فعال نشده</Badge>
+            ) : live.failed > 0 ? (
+              <Badge tone="danger">نیاز به بررسی</Badge>
+            ) : live.pending > 0 ? (
+              <Badge tone="warning">در صف ارسال</Badge>
+            ) : (
+              <Badge tone="success">متصل و همگام</Badge>
+            )}
+            {ready && live && live.failed > 0 && (
+              <Button
+                variant="glass"
+                size="sm"
+                loading={busy}
+                icon={<RotateCcw className="h-4 w-4" />}
+                onClick={() => void handleRetryFailed()}
+              >
+                تلاش مجدد خطاها
+              </Button>
+            )}
+            {ready && (
+              <Button
+                variant="filled"
+                size="sm"
+                loading={busy || Boolean(live?.isSyncing)}
+                icon={<RefreshCw className="h-4 w-4" />}
+                onClick={() => void handleSyncNow()}
+              >
+                همگام‌سازی الان
+              </Button>
+            )}
+          </div>
+        }
+      />
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="rounded-[14px] border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3.5">
+          <div className="text-[12px] text-[var(--app-text-muted)]">در صف ارسال</div>
+          <div className="mt-1 text-[22px] font-semibold tabular-nums text-[var(--app-accent)]">
+            {toPersianDigits(live?.pending ?? 0)}
+          </div>
+        </div>
+        <div className="rounded-[14px] border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3.5">
+          <div className="text-[12px] text-[var(--app-text-muted)]">ارسال‌شده به سرور</div>
+          <div className="mt-1 text-[22px] font-semibold tabular-nums text-[var(--app-success)]">
+            {toPersianDigits(live?.synced ?? 0)}
+          </div>
+        </div>
+        <div className="rounded-[14px] border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3.5">
+          <div className="text-[12px] text-[var(--app-text-muted)]">دریافت‌شده از سرور</div>
+          <div className="mt-1 text-[22px] font-semibold tabular-nums text-[var(--app-text)]">
+            {toPersianDigits(live?.applied ?? 0)}
+          </div>
+        </div>
+        <div className="rounded-[14px] border border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-3.5">
+          <div className="text-[12px] text-[var(--app-text-muted)]">خطا در ارسال</div>
+          <div className="mt-1 text-[22px] font-semibold tabular-nums text-[var(--app-danger)]">
+            {toPersianDigits(live?.failed ?? 0)}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--app-text-muted)]">
+        <span>
+          آخرین همگام‌سازی موفق:{' '}
+          {live?.lastSyncOkAt ? formatJalali(live.lastSyncOkAt, true) : 'هنوز انجام نشده'}
+        </span>
+        {live?.lastError && (
+          <span className="text-[var(--app-danger)]">{live.lastError}</span>
+        )}
+      </div>
+    </Card>
+  );
 }
 
 export function SyncManagementPanel() {
@@ -818,6 +977,7 @@ export function SyncManagementPanel() {
 
   return (
     <div className="space-y-6">
+      {isAdmin && <LiveEventSyncCard />}
       {/* SECTION 1: Sync Status */}
       <Card>
         <CardHeader

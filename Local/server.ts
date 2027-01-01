@@ -7,6 +7,8 @@ import { closeDb, getDb } from './server/db/index.ts';
 import { attachOptionalUser, verifyCsrf } from './server/middleware/auth.ts';
 import { errorHandler } from './server/middleware/errorHandler.ts';
 import { backupService } from './server/services/backup.service.ts';
+import { backupUploadService } from './server/services/backupUpload.service.ts';
+import { eventSyncService } from './server/services/eventSync.service.ts';
 import { syncService } from './server/services/sync.service.ts';
 import { authRouter } from './server/routes/auth.routes.ts';
 import { usersRouter } from './server/routes/users.routes.ts';
@@ -109,7 +111,10 @@ async function start() {
   app.use(errorHandler);
 
   // Vite dev middleware in development, static built files in production
-  const isProd = process.env.NODE_ENV === 'production' || !fs.existsSync(path.resolve(process.cwd(), 'node_modules/vite'));
+  const hasVite =
+    fs.existsSync(path.resolve(process.cwd(), 'node_modules/vite')) ||
+    fs.existsSync(path.resolve(process.cwd(), '../node_modules/vite'));
+  const isProd = process.env.NODE_ENV === 'production' || !hasVite;
   if (!isProd && fs.existsSync(path.resolve(process.cwd(), 'vite.config.ts')) && !process.argv[1]?.includes('dist')) {
     const { createServer: createViteServer } = await import('vite');
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
@@ -136,6 +141,10 @@ async function start() {
 
   // Automatic daily backup scheduler (retains last 14 daily backups)
   const backupTimer = backupService.ensureDailyBackupSchedule();
+  // Durable SQLite-backed backup upload worker (no Redis/Celery needed)
+  const backupUploadTimer = backupUploadService.startWorker();
+  // Automatic near-live two-way event sync worker (warehouses, movements, products, categories)
+  const eventSyncTimer = eventSyncService.startWorker();
   // Automatic background sync worker (isolated from core local shop operations)
   const syncTimer = syncService.startWorker();
 
@@ -145,6 +154,8 @@ async function start() {
 
   const shutdown = () => {
     clearInterval(backupTimer);
+    if (backupUploadTimer) clearInterval(backupUploadTimer);
+    if (eventSyncTimer) clearInterval(eventSyncTimer);
     if (syncTimer) clearInterval(syncTimer);
     server.close(() => {
       closeDb();

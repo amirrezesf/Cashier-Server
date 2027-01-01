@@ -182,6 +182,25 @@ function runCentralMigrations(db: DatabaseSync): void {
     (db.prepare('PRAGMA table_info(store_enrollment_tokens)').all() as Array<{ name: string }>).map((c) => c.name)
   );
   if (!enrollCols.has('device_id')) db.exec('ALTER TABLE store_enrollment_tokens ADD COLUMN device_id TEXT');
+
+  // --- Two-way conflict-free event sync log (scoped per store) ---
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS store_sync_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+      event_id TEXT NOT NULL,
+      origin TEXT NOT NULL CHECK (origin IN ('local', 'server')),
+      device_id TEXT,
+      event_type TEXT NOT NULL,
+      entity_key TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      occurred_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE (store_id, event_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_store_sync_events_store_seq
+      ON store_sync_events(store_id, seq);
+  `);
 }
 
 export function generateLicenseKey(): string {

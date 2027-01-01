@@ -4,6 +4,7 @@ import { productsRepo } from '../repositories/products.repo.ts';
 import { categoriesRepo } from '../repositories/categories.repo.ts';
 import { AppError } from '../utils/errors.ts';
 import { logAudit } from './audit.service.ts';
+import { eventSyncService } from './eventSync.service.ts';
 import type { ListQuery } from '../utils/query.ts';
 import type { AuthUser, PaginatedResult, Product } from '../../shared/types.ts';
 
@@ -62,6 +63,7 @@ export const productsService = {
       }
       const p = productsRepo.create(input, db);
       logAudit({ actor, action: 'create', entityType: 'product', entityId: p.id, after: p, ipAddress }, db);
+      eventSyncService.enqueueProductSnapshot(db, p.id);
       return p;
     });
     return includeCost ? created : stripCost(created);
@@ -86,6 +88,7 @@ export const productsService = {
         { actor, action: 'update', entityType: 'product', entityId: id, before, after: p, ipAddress },
         db
       );
+      eventSyncService.enqueueProductSnapshot(db, p.id);
       return p;
     });
     return includeCost ? updated : stripCost(updated);
@@ -159,6 +162,7 @@ export const productsService = {
         },
         db
       );
+      eventSyncService.enqueueProductSnapshot(db, productId);
     });
   },
 

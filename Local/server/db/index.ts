@@ -8,6 +8,8 @@ import { migration005 } from './migrations/005_bulk_price_batches.ts';
 import { migration006 } from './migrations/006_sync_management.ts';
 import { migration007 } from './migrations/007_licensing_and_registration.ts';
 import { migration008 } from './migrations/008_store_slug.ts';
+import { migration009 } from './migrations/009_backup_uploads.ts';
+import { migration010 } from './migrations/010_event_sync.ts';
 import { isoToJalali, jalaliMonthLength, jalaliToIsoDate, todayIsoDate } from '../../shared/jalali.ts';
 
 const allMigrations: MigrationV2[] = [
@@ -19,6 +21,8 @@ const allMigrations: MigrationV2[] = [
   migration006,
   migration007,
   migration008,
+  migration009,
+  migration010,
 ];
 
 let dbInstance: DatabaseSync | null = null;

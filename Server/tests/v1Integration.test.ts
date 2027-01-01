@@ -381,6 +381,289 @@ describe('Server <-> Local End-to-End API Integration (v1 Licensing, Entitlement
     expect(apiKeyJson.restored).toBe(true);
   });
 
+  it('queues manual backups locally, retries with backoff when central server is unreachable, recovers stuck rows, and uploads once back online', async () => {
+    const { backupService } = await import('../../Local/server/services/backup.service.ts');
+    const { backupUploadService } = await import('../../Local/server/services/backupUpload.service.ts');
+    const { backupUploadsRepo } = await import('../../Local/server/repositories/backupUploads.repo.ts');
+
+    const prevServerUrl = process.env.SERVER_URL;
+    const prevBase = localRegService.getPublicInfo();
+    expect(prevBase.registrationStatus).toBe('REGISTERED');
+
+    // 1. Create a local manual backup without kicking the async worker so test controls timing deterministically
+    const created = await backupService.createBackup('manual', { queueUpload: false });
+    expect(fs.existsSync(backupService.getBackupFilePath(created.filename))).toBe(true);
+    const queued = backupUploadService.enqueueBackup(created.filename, 'manual', { kick: false });
+    expect(queued?.status).toBe('PENDING');
+
+    // 2. Simulate central server unreachable (closed local port)
+    process.env.SERVER_URL = 'http://127.0.0.1:1';
+    try {
+      const offlineRun = await backupUploadService.processPendingQueue();
+      expect(offlineRun.uploaded).toBe(0);
+      expect(offlineRun.retried).toBe(1);
+
+      const afterOffline = backupUploadsRepo.getMapByFilename().get(created.filename)!;
+      expect(afterOffline.status).toBe('PENDING');
+      expect(afterOffline.attempt_count).toBe(1);
+      expect(afterOffline.last_error).toBeTruthy();
+      expect(afterOffline.next_attempt_at).toBeTruthy();
+      expect(Date.parse(afterOffline.next_attempt_at!)).toBeGreaterThan(Date.now());
+    } finally {
+      if (prevServerUrl === undefined) delete process.env.SERVER_URL;
+      else process.env.SERVER_URL = prevServerUrl;
+    }
+
+    // 3. Simulate a crash leaving the row stuck in UPLOADING, then recover on boot
+    localGetDb()
+      .prepare("UPDATE backup_uploads SET status = 'UPLOADING' WHERE filename = ?")
+      .run(created.filename);
+    const resetCount = backupUploadsRepo.resetStuckUploading();
+    expect(resetCount).toBeGreaterThanOrEqual(1);
+    expect(backupUploadsRepo.getMapByFilename().get(created.filename)?.status).toBe('PENDING');
+
+    // 4. Central server is back online: retryAll makes it immediately due, then processPendingQueue uploads it
+    const retried = backupUploadService.retryAll();
+    expect(retried).toBeGreaterThanOrEqual(1);
+    const onlineRun = await backupUploadService.processPendingQueue();
+    // Note: retryAll also calls setImmediate(kickWorker), so wait briefly if the background kick claimed it first
+    if (onlineRun.skippedReason === 'busy') {
+      await new Promise((r) => setTimeout(r, 400));
+    }
+
+    // Wait up to 2s in case kickWorker is finishing the upload
+    let finalRow = backupUploadsRepo.getMapByFilename().get(created.filename);
+    for (let i = 0; i < 20 && finalRow?.status !== 'UPLOADED'; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      finalRow = backupUploadsRepo.getMapByFilename().get(created.filename);
+    }
+
+    expect(finalRow?.status).toBe('UPLOADED');
+    expect(finalRow?.remote_backup_id).toBeTypeOf('number');
+    expect(finalRow?.uploaded_at).toBeTruthy();
+    expect(finalRow?.last_error).toBeNull();
+
+    const listed = backupService.listBackups().find((b) => b.filename === created.filename);
+    expect(listed?.uploadStatus).toBe('UPLOADED');
+    expect(listed?.remoteBackupId).toBe(finalRow?.remote_backup_id);
+
+    const centralBackups = centralServiceRef.listBackups(storeA.id);
+    expect(centralBackups.some((b) => b.id === finalRow?.remote_backup_id)).toBe(true);
+  });
+
+  it('converges concurrent offline store sales and online remote warehouse updates to identical real stock with zero conflicts', async () => {
+    const { warehousesService: localWarehouses } = await import('../../Local/server/services/warehouses.service.ts');
+    const { productsService: localProducts } = await import('../../Local/server/services/products.service.ts');
+    const { inventoryService: localInventory } = await import('../../Local/server/services/inventory.service.ts');
+    const { inventoryRepo: localInventoryRepo } = await import('../../Local/server/repositories/inventory.repo.ts');
+    const { productsRepo: localProductsRepo } = await import('../../Local/server/repositories/products.repo.ts');
+    const { eventSyncService: localEventSync } = await import('../../Local/server/services/eventSync.service.ts');
+
+    const { resolveStoreDbPath, getCentralDb } = await import('../server/db/central.ts');
+    const { runWithStoreDb, getDb: serverGetDb } = await import('../server/db/index.ts');
+    const { warehousesRepo: serverWhRepo } = await import('../server/repositories/warehouses.repo.ts');
+    const { productsRepo: serverProdRepo } = await import('../server/repositories/products.repo.ts');
+    const { inventoryService: serverInventory } = await import('../server/services/inventory.service.ts');
+    const { inventoryRepo: serverInvRepo } = await import('../server/repositories/inventory.repo.ts');
+    const { productsService: serverProducts } = await import('../server/services/products.service.ts');
+
+    const today = new Date().toISOString().slice(0, 10);
+    const localActor = {
+      id: 1,
+      username: 'local_admin',
+      fullName: 'Local Admin',
+      role: 'admin' as const,
+      isActive: true,
+      createdAt: new Date().toISOString(),
+    };
+
+    // 1. Setup on Local: remote warehouse + product + opening stock (Shop=10, Remote=5)
+    const remoteWh = localWarehouses.create(
+      { name: 'انبار راه دور', code: 'WH-REMOTE', type: 'storage', address: 'خارج شهر', isActive: true },
+      localActor,
+      '127.0.0.1'
+    );
+    const shopWh = localGetDb()
+      .prepare("SELECT id, code FROM warehouses WHERE code = 'SHOP-01' LIMIT 1")
+      .get() as { id: number; code: string };
+
+    const product = localProducts.create(
+      {
+        sku: 'SKU-SYNC-001',
+        name: 'اجاق گاز رومیزی آزمایشی',
+        categoryId: null,
+        brand: 'تست',
+        model: 'X1',
+        color: 'مشکی',
+        unit: 'عدد',
+        secondaryUnit: '',
+        secondaryUnitRatio: 0,
+        retailPriceRial: 10_000_000,
+        colleaguePriceRial: 9_000_000,
+        installerPriceRial: 9_500_000,
+        minStock: 2,
+        maxStock: 50,
+        warrantyMonths: 12,
+        tracksSerial: false,
+        isActive: true,
+        description: '',
+        barcodes: [],
+        specs: [],
+      },
+      localActor,
+      '127.0.0.1',
+      true
+    );
+
+    localInventory.recordMovement(
+      { movementType: 'opening', productId: product.id, warehouseId: shopWh.id, quantity: 10, movementDate: today, note: 'موجودی فروشگاه' },
+      localActor,
+      '127.0.0.1',
+      true
+    );
+    localInventory.recordMovement(
+      { movementType: 'opening', productId: product.id, warehouseId: remoteWh.id, quantity: 5, movementDate: today, note: 'موجودی انبار دور' },
+      localActor,
+      '127.0.0.1',
+      true
+    );
+
+    // Sync initial baseline from Local -> Server
+    const initialSync = await localEventSync.syncNow();
+    expect(initialSync).toMatchObject({ ok: true, failed: 0 });
+
+    // 2. Simultaneous offline changes!
+    // 2a. Local cashier sells 2 from SHOP-01 while offline (don't sync yet)
+    localInventory.recordMovement(
+      { movementType: 'issue', productId: product.id, warehouseId: shopWh.id, quantity: 2, movementDate: today, note: 'فروش آفلاین فروشگاه' },
+      localActor,
+      '127.0.0.1',
+      true
+    );
+    expect(localInventoryRepo.getProductStockInWarehouse(product.id, shopWh.id)).toBe(8);
+
+    // 2b. Remote warehouse worker logs +10 receipt & transfers 4 from WH-REMOTE -> SHOP-01 online,
+    //     AND updates retail price on Server online panel!
+    const storeRow = getCentralDb()
+      .prepare('SELECT id, slug, db_filename FROM stores WHERE id = ?')
+      .get(storeA.id) as { id: number; slug: string; db_filename: string };
+    const serverStoreDbPath = resolveStoreDbPath(storeRow.db_filename);
+
+    runWithStoreDb(storeRow.slug, serverStoreDbPath, () => {
+      const sDb = serverGetDb();
+      const sProd = serverProdRepo.findById(
+        (sDb.prepare("SELECT id FROM products WHERE sku = 'SKU-SYNC-001'").get() as { id: number }).id,
+        true,
+        sDb
+      )!;
+      const sShopId = (sDb.prepare("SELECT id FROM warehouses WHERE code = 'SHOP-01'").get() as { id: number }).id;
+      const sRemoteId = (sDb.prepare("SELECT id FROM warehouses WHERE code = 'WH-REMOTE'").get() as { id: number }).id;
+      expect(serverWhRepo.findById(sRemoteId, false, sDb)?.code).toBe('WH-REMOTE');
+
+      const sAdmin = (sDb.prepare('SELECT id, username, full_name, role FROM users LIMIT 1').get() as
+        | { id: number; username: string; full_name: string; role: 'admin' }
+        | undefined) ?? { id: 1, username: 'admin', full_name: 'Admin', role: 'admin' as const };
+      const sActor = {
+        id: sAdmin.id,
+        username: sAdmin.username,
+        fullName: sAdmin.full_name,
+        role: sAdmin.role,
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      };
+
+      // Receive +10 at remote warehouse
+      serverInventory.recordMovement(
+        { movementType: 'receipt', productId: sProd.id, warehouseId: sRemoteId, quantity: 10, movementDate: today, note: 'رسید انبار دور' },
+        sActor,
+        '127.0.0.1',
+        true
+      );
+      // Transfer 4 from remote warehouse -> shop
+      serverInventory.recordMovement(
+        {
+          movementType: 'transfer',
+          productId: sProd.id,
+          warehouseId: sRemoteId,
+          targetWarehouseId: sShopId,
+          quantity: 4,
+          movementDate: today,
+          note: 'انتقال به فروشگاه',
+        },
+        sActor,
+        '127.0.0.1',
+        true
+      );
+      // Update retail price online
+      serverProducts.update(
+        sProd.id,
+        {
+          sku: sProd.sku,
+          name: sProd.name,
+          categoryId: sProd.categoryId,
+          brand: sProd.brand,
+          model: sProd.model,
+          color: sProd.color,
+          unit: sProd.unit,
+          secondaryUnit: sProd.secondaryUnit,
+          secondaryUnitRatio: sProd.secondaryUnitRatio,
+          retailPriceRial: 12_500_000,
+          colleaguePriceRial: sProd.colleaguePriceRial,
+          installerPriceRial: sProd.installerPriceRial,
+          minStock: sProd.minStock,
+          maxStock: sProd.maxStock,
+          warrantyMonths: sProd.warrantyMonths,
+          tracksSerial: sProd.tracksSerial,
+          isActive: sProd.isActive,
+          description: 'بروزرسانی شده از پنل آنلاین',
+          barcodes: [],
+          specs: [],
+        },
+        sActor,
+        '127.0.0.1',
+        true
+      );
+    });
+
+    // 3. Shop reconnects -> automatic bidirectional sync!
+    const convergeSync = await localEventSync.syncNow();
+    expect(convergeSync.ok).toBe(true);
+    expect(convergeSync.failed).toBe(0);
+    expect(convergeSync.pushed).toBeGreaterThanOrEqual(1);
+    expect(convergeSync.applied).toBeGreaterThanOrEqual(4); // receipt + transfer_out + transfer_in + product update
+
+    // 4. Verify EXACT real stock convergence on BOTH Local and Server:
+    //    SHOP-01:   10 - 2 + 4  = 12
+    //    WH-REMOTE:  5 + 10 - 4 = 11
+    //    TOTAL:                  23
+    expect(localInventoryRepo.getProductStockInWarehouse(product.id, shopWh.id)).toBe(12);
+    expect(localInventoryRepo.getProductStockInWarehouse(product.id, remoteWh.id)).toBe(11);
+    expect(localInventoryRepo.getProductTotalStock(product.id)).toBe(23);
+
+    // Verify online price & description propagated cleanly back to Local
+    const localProdAfter = localProductsRepo.findById(product.id, true)!;
+    expect(localProdAfter.retailPriceRial).toBe(12_500_000);
+    expect(localProdAfter.description).toBe('بروزرسانی شده از پنل آنلاین');
+
+    // Verify Server matches Local identically
+    runWithStoreDb(storeRow.slug, serverStoreDbPath, () => {
+      const sDb = serverGetDb();
+      const sProdId = (sDb.prepare("SELECT id FROM products WHERE sku = 'SKU-SYNC-001'").get() as { id: number }).id;
+      const sShopId = (sDb.prepare("SELECT id FROM warehouses WHERE code = 'SHOP-01'").get() as { id: number }).id;
+      const sRemoteId = (sDb.prepare("SELECT id FROM warehouses WHERE code = 'WH-REMOTE'").get() as { id: number }).id;
+      expect(serverInvRepo.getProductStockInWarehouse(sProdId, sShopId, sDb)).toBe(12);
+      expect(serverInvRepo.getProductStockInWarehouse(sProdId, sRemoteId, sDb)).toBe(11);
+      expect(serverInvRepo.getProductTotalStock(sProdId, sDb)).toBe(23);
+    });
+
+    // 5. Idempotency: running syncNow again must NOT double-apply anything
+    const repeatSync = await localEventSync.syncNow();
+    expect(repeatSync.ok).toBe(true);
+    expect(repeatSync.pushed).toBe(0);
+    expect(repeatSync.applied).toBe(0);
+    expect(localInventoryRepo.getProductTotalStock(product.id)).toBe(23);
+  });
+
   it('propagates license suspension immediately to Local validation and blocks offline grace', async () => {
     centralServiceRef.updateStoreLicense(storeA.id, { action: 'suspend', note: 'e2e suspend test' }, ownerObj, '127.0.0.1');
     try {

@@ -1,6 +1,8 @@
+import { getDb } from '../db/index.ts';
 import { warehousesRepo } from '../repositories/warehouses.repo.ts';
 import { AppError } from '../utils/errors.ts';
 import { logAudit } from './audit.service.ts';
+import { serverEventSyncService } from './eventSync.service.ts';
 import type { AuthUser, Warehouse, WarehouseType } from '../../shared/types.ts';
 
 export const warehousesService = {
@@ -27,6 +29,7 @@ export const warehousesService = {
   ): Warehouse {
     const created = warehousesRepo.create(input);
     logAudit({ actor, action: 'create', entityType: 'warehouse', entityId: created.id, after: created, ipAddress });
+    serverEventSyncService.emitWarehouseFromActiveStore(getDb(), created.id);
     return created;
   },
 
@@ -49,6 +52,7 @@ export const warehousesService = {
       after: updated,
       ipAddress,
     });
+    serverEventSyncService.emitWarehouseFromActiveStore(getDb(), updated.id);
     return updated;
   },
 };

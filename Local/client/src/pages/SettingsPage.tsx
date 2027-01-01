@@ -4,6 +4,7 @@ import { Button, Dialog, Input, Modal, SegmentedControl, Switch } from 'glisse';
 import {
   AlertTriangle,
   Check,
+  CloudUpload,
   DatabaseBackup,
   Download,
   Edit,
@@ -47,6 +48,7 @@ import {
   USER_ROLE_LABELS,
   type AuthUser,
   type BackupFileInfo,
+  type BackupUploadSummary,
   type ShopSettings,
   type UserRole,
 } from '../../../shared/types.ts';
@@ -75,6 +77,16 @@ function getBackupKindLabel(kind: BackupFileInfo['kind']): string {
   if (kind === 'pre-restore') return 'قبل از بازیابی';
   if (kind === 'restore-point') return 'نقطه بازیابی دسته';
   return 'دستی';
+}
+
+function getBackupUploadBadge(
+  status: BackupFileInfo['uploadStatus']
+): { tone: 'success' | 'accent' | 'warning' | 'danger'; label: string } | null {
+  if (status === 'UPLOADED') return { tone: 'success', label: 'ارسال شده' };
+  if (status === 'UPLOADING') return { tone: 'accent', label: 'در حال ارسال' };
+  if (status === 'PENDING') return { tone: 'warning', label: 'در صف ارسال' };
+  if (status === 'FAILED') return { tone: 'danger', label: 'خطا در ارسال' };
+  return null;
 }
 
 const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
@@ -274,6 +286,11 @@ export function SettingsPage() {
 
   // Backups
   const [backups, setBackups] = useState<BackupFileInfo[]>([]);
+  const [uploadSummary, setUploadSummary] = useState<BackupUploadSummary | null>(null);
+  const [cloudConfigured, setCloudConfigured] = useState(true);
+  const [hasDeviceToken, setHasDeviceToken] = useState(true);
+  const [retryingPending, setRetryingPending] = useState(false);
+  const [uploadingFilename, setUploadingFilename] = useState<string | null>(null);
   const [backupsLoading, setBackupsLoading] = useState(false);
   const [backupsError, setBackupsError] = useState<string | null>(null);
   const [creatingBackup, setCreatingBackup] = useState(false);
@@ -340,8 +357,16 @@ export function SettingsPage() {
     setBackupsLoading(true);
     setBackupsError(null);
     try {
-      const res = await apiRequest<{ items: BackupFileInfo[] }>('/api/backups');
+      const res = await apiRequest<{
+        items: BackupFileInfo[];
+        uploadSummary?: BackupUploadSummary;
+        cloudConfigured?: boolean;
+        hasDeviceToken?: boolean;
+      }>('/api/backups');
       setBackups(res.items);
+      if (res.uploadSummary) setUploadSummary(res.uploadSummary);
+      if (typeof res.cloudConfigured === 'boolean') setCloudConfigured(res.cloudConfigured);
+      if (typeof res.hasDeviceToken === 'boolean') setHasDeviceToken(res.hasDeviceToken);
     } catch (err) {
       setBackupsError(err instanceof Error ? err.message : 'دریافت فهرست پشتیبان‌ها انجام نشد.');
     } finally {
@@ -584,12 +609,49 @@ export function SettingsPage() {
     setCreatingBackup(true);
     try {
       await apiRequest('/api/backups', { method: 'POST' });
-      toast.success('نسخه پشتیبان جدید ایجاد شد.');
+      toast.success('نسخه پشتیبان جدید ایجاد شد و در صف ارسال به سرور قرار گرفت.');
       void loadBackups();
+      window.setTimeout(() => void loadBackups(), 2000);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'ایجاد پشتیبان ناموفق بود.');
     } finally {
       setCreatingBackup(false);
+    }
+  };
+
+  const handleUploadPending = async () => {
+    setRetryingPending(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; queued: number }>('/api/backups/upload-pending', {
+        method: 'POST',
+      });
+      toast.success(
+        res.queued > 0
+          ? `${toPersianDigits(res.queued)} نسخه پشتیبان در صف ارسال قرار گرفت.`
+          : 'مورد معلقی برای ارسال وجود ندارد.'
+      );
+      void loadBackups();
+      window.setTimeout(() => void loadBackups(), 2000);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'ارسال نسخه‌های معلق ناموفق بود.');
+    } finally {
+      setRetryingPending(false);
+    }
+  };
+
+  const handleUploadSingleBackup = async (filename: string) => {
+    setUploadingFilename(filename);
+    try {
+      await apiRequest(`/api/backups/${encodeURIComponent(filename)}/upload`, {
+        method: 'POST',
+      });
+      toast.success('نسخه پشتیبان در صف ارسال به سرور مرکزی قرار گرفت.');
+      void loadBackups();
+      window.setTimeout(() => void loadBackups(), 2000);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'ارسال پشتیبان به سرور ناموفق بود.');
+    } finally {
+      setUploadingFilename(null);
     }
   };
 
@@ -1372,7 +1434,7 @@ export function SettingsPage() {
               <Card>
                 <CardHeader
                   title="پشتیبان‌گیری و بازیابی دیتابیس"
-                  subtitle="پشتیبان روزانه به صورت خودکار ساخته شده و ۱۴ نسخه آخر نگهداری می‌شود."
+                  subtitle="پشتیبان روزانه به صورت خودکار ساخته می‌شود، ۱۴ نسخه آخر نگهداری شده و به سرور مرکزی ارسال می‌گردد."
                   action={
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
@@ -1395,6 +1457,51 @@ export function SettingsPage() {
                     </div>
                   }
                 />
+
+                {/* Cloud backup queue summary */}
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--app-divider)] bg-[var(--app-surface-subtle)] px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px]">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--app-text)]">
+                      <CloudUpload className="h-4 w-4 text-[var(--app-accent)]" />
+                      وضعیت ارسال به سرور مرکزی:
+                    </span>
+                    {!cloudConfigured ? (
+                      <Badge tone="warning">نشانی سرور مرکزی تنظیم نشده</Badge>
+                    ) : !hasDeviceToken ? (
+                      <Badge tone="warning">دستگاه هنوز فعال/ثبت نشده</Badge>
+                    ) : uploadSummary ? (
+                      <>
+                        <Badge tone="success">
+                          آپلود شده: {toPersianDigits(uploadSummary.uploaded)}
+                        </Badge>
+                        <Badge tone={uploadSummary.pending > 0 ? 'warning' : 'neutral'}>
+                          در صف: {toPersianDigits(uploadSummary.pending)}
+                        </Badge>
+                        {uploadSummary.failed > 0 && (
+                          <Badge tone="danger">
+                            ناموفق: {toPersianDigits(uploadSummary.failed)}
+                          </Badge>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-[var(--app-text-muted)]">در حال بررسی...</span>
+                    )}
+                  </div>
+                  {cloudConfigured &&
+                    hasDeviceToken &&
+                    uploadSummary &&
+                    uploadSummary.pending + uploadSummary.failed > 0 && (
+                      <Button
+                        variant="glass"
+                        size="sm"
+                        loading={retryingPending}
+                        icon={<CloudUpload className="h-3.5 w-3.5" />}
+                        onClick={handleUploadPending}
+                      >
+                        ارسال موارد معلق
+                      </Button>
+                    )}
+                </div>
 
                 {/* Interactive dropzone */}
                 <div
@@ -1482,45 +1589,79 @@ export function SettingsPage() {
                   </div>
                 ) : (
                   <div className="divide-y divide-[var(--app-divider)]">
-                    {backups.map((b) => (
-                      <div
-                        key={b.filename}
-                        className="flex flex-wrap items-center justify-between gap-3 py-3.5"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13.5px] font-medium text-[var(--app-text)]" dir="ltr">
-                            {b.filename}
+                    {backups.map((b) => {
+                      const uploadBadge = getBackupUploadBadge(b.uploadStatus);
+                      const canManualUpload =
+                        b.uploadStatus !== 'UPLOADED' && b.uploadStatus !== 'UPLOADING';
+                      return (
+                        <div
+                          key={b.filename}
+                          className="flex flex-wrap items-center justify-between gap-3 py-3.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="truncate text-[13.5px] font-medium text-[var(--app-text)]" dir="ltr">
+                                {b.filename}
+                              </div>
+                              {uploadBadge && (
+                                <span title={b.uploadError || undefined}>
+                                  <Badge tone={uploadBadge.tone}>{uploadBadge.label}</Badge>
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-[var(--app-text-muted)] kpi-value">
+                              <span>{formatJalali(b.createdAt, true)}</span>
+                              <span>·</span>
+                              <span>{formatBytes(b.sizeBytes)}</span>
+                              <span>·</span>
+                              <span>{getBackupKindLabel(b.kind)}</span>
+                              {b.uploadAttempts && b.uploadAttempts > 0 && b.uploadStatus !== 'UPLOADED' ? (
+                                <>
+                                  <span>·</span>
+                                  <span>تلاش: {toPersianDigits(b.uploadAttempts)}</span>
+                                </>
+                              ) : null}
+                            </div>
+                            {b.uploadError && b.uploadStatus !== 'UPLOADED' && (
+                              <div className="mt-1 text-[12px] text-[var(--app-danger)]">
+                                {b.uploadError}
+                              </div>
+                            )}
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-[var(--app-text-muted)] kpi-value">
-                            <span>{formatJalali(b.createdAt, true)}</span>
-                            <span>·</span>
-                            <span>{formatBytes(b.sizeBytes)}</span>
-                            <span>·</span>
-                            <span>{getBackupKindLabel(b.kind)}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {canManualUpload && cloudConfigured && hasDeviceToken && (
+                              <Button
+                                variant="glass"
+                                size="sm"
+                                loading={uploadingFilename === b.filename}
+                                icon={<CloudUpload className="h-3.5 w-3.5" />}
+                                onClick={() => void handleUploadSingleBackup(b.filename)}
+                              >
+                                {b.uploadStatus === 'FAILED' ? 'تلاش مجدد' : 'ارسال'}
+                              </Button>
+                            )}
+                            <Button
+                              variant="glass"
+                              size="sm"
+                              icon={<Download className="h-3.5 w-3.5" />}
+                              onClick={() =>
+                                window.location.assign(`/api/backups/download/${encodeURIComponent(b.filename)}`)
+                              }
+                            >
+                              دانلود
+                            </Button>
+                            <Button
+                              variant="glass"
+                              size="sm"
+                              icon={<RotateCcw className="h-3.5 w-3.5" />}
+                              onClick={() => setRestoreTargetFilename(b.filename)}
+                            >
+                              بازیابی
+                            </Button>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <Button
-                            variant="glass"
-                            size="sm"
-                            icon={<Download className="h-3.5 w-3.5" />}
-                            onClick={() =>
-                              window.location.assign(`/api/backups/download/${encodeURIComponent(b.filename)}`)
-                            }
-                          >
-                            دانلود
-                          </Button>
-                          <Button
-                            variant="glass"
-                            size="sm"
-                            icon={<RotateCcw className="h-3.5 w-3.5" />}
-                            onClick={() => setRestoreTargetFilename(b.filename)}
-                          >
-                            بازیابی
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </Card>

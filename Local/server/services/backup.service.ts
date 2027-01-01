@@ -6,6 +6,7 @@ import { config, ensureDirectories } from '../config.ts';
 import { closeDb, getDb, reopenDb } from '../db/index.ts';
 import { AppError } from '../utils/errors.ts';
 import { logAudit } from './audit.service.ts';
+import { backupUploadService } from './backupUpload.service.ts';
 import type { AuthUser, BackupFileInfo } from '../../shared/types.ts';
 
 const REQUIRED_TABLES = ['products', 'users', 'settings', 'invoices', 'stock_movements', 'accounts'];
@@ -33,7 +34,7 @@ function formatStamp(): string {
 export const backupService = {
   async createBackup(
     kind: 'manual' | 'daily' | 'pre-restore' | 'restore-point' = 'manual',
-    options?: { batchId?: string }
+    options?: { batchId?: string; queueUpload?: boolean }
   ): Promise<BackupFileInfo> {
     ensureDirectories();
     const db = getDb();
@@ -49,10 +50,23 @@ export const backupService = {
         ? `shop-restore-point-${safeBatch}-${stamp}.db`
         : `shop-${kind}-${stamp}.db`;
     const destPath = path.resolve(config.backupDir, filename);
+    const shouldQueue = (kind === 'manual' || kind === 'daily') && options?.queueUpload !== false;
 
     if (fs.existsSync(destPath) && kind === 'daily') {
       const stat = fs.statSync(destPath);
-      return { filename, sizeBytes: stat.size, createdAt: stat.mtime.toISOString(), kind };
+      const queued = shouldQueue ? backupUploadService.enqueueBackup(filename, kind) : null;
+      return {
+        filename,
+        sizeBytes: stat.size,
+        createdAt: stat.mtime.toISOString(),
+        kind,
+        uploadStatus: queued?.status,
+        uploadAttempts: queued?.attempt_count,
+        uploadNextAttemptAt: queued?.next_attempt_at ?? null,
+        uploadedAt: queued?.uploaded_at ?? null,
+        uploadError: queued?.last_error ?? null,
+        remoteBackupId: queued?.remote_backup_id ?? null,
+      };
     }
 
     const tmpDest = path.resolve(config.backupDir, `.tmp-${crypto.randomUUID()}.db`);
@@ -76,7 +90,19 @@ export const backupService = {
       this.pruneRestorePoints();
     }
     const stat = fs.statSync(destPath);
-    return { filename, sizeBytes: stat.size, createdAt: stat.mtime.toISOString(), kind };
+    const queued = shouldQueue ? backupUploadService.enqueueBackup(filename, kind) : null;
+    return {
+      filename,
+      sizeBytes: stat.size,
+      createdAt: stat.mtime.toISOString(),
+      kind,
+      uploadStatus: queued?.status,
+      uploadAttempts: queued?.attempt_count,
+      uploadNextAttemptAt: queued?.next_attempt_at ?? null,
+      uploadedAt: queued?.uploaded_at ?? null,
+      uploadError: queued?.last_error ?? null,
+      remoteBackupId: queued?.remote_backup_id ?? null,
+    };
   },
 
   verifyBackup(filename: string): { ok: boolean; message: string; sizeBytes: number } {
@@ -173,6 +199,7 @@ export const backupService = {
 
   listBackups(): BackupFileInfo[] {
     ensureDirectories();
+    const uploadMap = backupUploadService.getUploadMap();
     const files = fs
       .readdirSync(config.backupDir)
       .filter((f) => f.endsWith('.db') && !isTempBackupFile(f));
@@ -187,11 +214,22 @@ export const backupService = {
             : filename.includes('-restore-point-')
               ? 'restore-point'
               : 'manual';
+        const upload = uploadMap.get(filename);
         return {
           filename,
           sizeBytes: stat.size,
           createdAt: stat.mtime.toISOString(),
           kind,
+          ...(upload
+            ? {
+                uploadStatus: upload.status,
+                uploadAttempts: upload.attempt_count,
+                uploadNextAttemptAt: upload.next_attempt_at,
+                uploadedAt: upload.uploaded_at,
+                uploadError: upload.last_error,
+                remoteBackupId: upload.remote_backup_id,
+              }
+            : {}),
         };
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));

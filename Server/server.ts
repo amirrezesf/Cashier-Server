@@ -130,7 +130,10 @@ async function start() {
   app.use(errorHandler);
 
   // Vite dev middleware in development, static built files in production
-  const isProd = process.env.NODE_ENV === 'production' || !fs.existsSync(path.resolve(process.cwd(), 'node_modules/vite'));
+  const hasVite =
+    fs.existsSync(path.resolve(process.cwd(), 'node_modules/vite')) ||
+    fs.existsSync(path.resolve(process.cwd(), '../node_modules/vite'));
+  const isProd = process.env.NODE_ENV === 'production' || !hasVite;
   if (!isProd && fs.existsSync(path.resolve(process.cwd(), 'vite.config.ts')) && !process.argv[1]?.includes('dist')) {
     const { createServer: createViteServer } = await import('vite');
     const hmrDisabled = process.env.DISABLE_HMR === 'true';

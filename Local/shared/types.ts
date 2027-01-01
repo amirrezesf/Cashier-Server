@@ -262,11 +262,26 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export type BackupUploadStatus = 'PENDING' | 'UPLOADING' | 'UPLOADED' | 'FAILED';
+
+export interface BackupUploadSummary {
+  pending: number;
+  uploading: number;
+  uploaded: number;
+  failed: number;
+}
+
 export interface BackupFileInfo {
   filename: string;
   sizeBytes: number;
   createdAt: string;
   kind: 'manual' | 'daily' | 'pre-restore' | 'restore-point';
+  uploadStatus?: BackupUploadStatus | null;
+  uploadAttempts?: number;
+  uploadNextAttemptAt?: string | null;
+  uploadedAt?: string | null;
+  uploadError?: string | null;
+  remoteBackupId?: number | null;
 }
 
 export interface DashboardSeriesPoint {

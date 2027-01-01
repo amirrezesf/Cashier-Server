@@ -238,6 +238,7 @@ export function BulkPriceModal({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
+      className="[--lg-modal-width:860px]"
       title="تغییر گروهی قیمت کالاها"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -266,7 +267,7 @@ export function BulkPriceModal({
         </div>
       }
     >
-      <div className="w-full max-w-4xl space-y-5">
+      <div className="w-full space-y-5">
         <p className="text-[12.5px] text-[var(--app-text-muted)]">
           مخصوص مدیر سیستم — تمام تغییرات به صورت یک تراکنش ثبت می‌شود و فاکتورهای نهایی‌شده قبلی تغییر نمی‌کنند.
         </p>
@@ -352,18 +353,20 @@ export function BulkPriceModal({
         <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-[13px] font-semibold text-[var(--app-text)]">محدوده کالاها</span>
-            <SegmentedControl
-              size="sm"
-              value={scope}
-              onValueChange={(v) => setScope(v as 'filtered' | 'selected')}
-              items={[
-                { value: 'filtered', label: 'فیلتر دسته و برند' },
-                {
-                  value: 'selected',
-                  label: `انتخاب‌شده در لیست (${toPersianDigits(selectedProductIds.length)})`,
-                },
-              ]}
-            />
+            <div className="shrink-0 overflow-x-auto max-w-full">
+              <SegmentedControl
+                size="sm"
+                value={scope}
+                onValueChange={(v) => setScope(v as 'filtered' | 'selected')}
+                items={[
+                  { value: 'filtered', label: 'فیلتر دسته و برند' },
+                  {
+                    value: 'selected',
+                    label: `انتخاب‌شده در لیست (${toPersianDigits(selectedProductIds.length)})`,
+                  },
+                ]}
+              />
+            </div>
           </div>
 
           {scope === 'filtered' ? (
@@ -414,31 +417,35 @@ export function BulkPriceModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-1">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
               <label className="text-[12px] font-medium text-[var(--app-text-muted)]">نوع تغییر</label>
-              <SegmentedControl
-                size="sm"
-                value={mode}
-                onValueChange={(v) => setMode(v as BulkPriceMode)}
-                items={[
-                  { value: 'percent', label: 'درصدی (٪)' },
-                  { value: 'amount', label: `مبلغ (${unitLabel})` },
-                ]}
-              />
+              <div className="overflow-x-auto max-w-full">
+                <SegmentedControl
+                  size="sm"
+                  value={mode}
+                  onValueChange={(v) => setMode(v as BulkPriceMode)}
+                  items={[
+                    { value: 'percent', label: 'درصدی (٪)' },
+                    { value: 'amount', label: `مبلغ (${unitLabel})` },
+                  ]}
+                />
+              </div>
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="text-[12px] font-medium text-[var(--app-text-muted)]">جهت</label>
-              <SegmentedControl
-                size="sm"
-                value={direction}
-                onValueChange={(v) => setDirection(v as BulkPriceDirection)}
-                items={[
-                  { value: 'increase', label: 'افزایش' },
-                  { value: 'decrease', label: 'کاهش' },
-                ]}
-              />
+              <div className="overflow-x-auto max-w-full">
+                <SegmentedControl
+                  size="sm"
+                  value={direction}
+                  onValueChange={(v) => setDirection(v as BulkPriceDirection)}
+                  items={[
+                    { value: 'increase', label: 'افزایش' },
+                    { value: 'decrease', label: 'کاهش' },
+                  ]}
+                />
+              </div>
             </div>
 
             <div className="space-y-1">

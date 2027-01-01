@@ -3,6 +3,7 @@ import { getDb, withTransaction } from '../db/index.ts';
 import { categoriesRepo } from '../repositories/categories.repo.ts';
 import { bulkPriceRepo } from '../repositories/bulkPrice.repo.ts';
 import { logAudit } from './audit.service.ts';
+import { serverEventSyncService } from './eventSync.service.ts';
 import { AppError } from '../utils/errors.ts';
 import {
   computeBulkPriceValue,
@@ -193,6 +194,10 @@ export const bulkPriceService = {
         db
       );
 
+      for (const item of changedItems) {
+        serverEventSyncService.emitProductFromActiveStore(db, item.productId);
+      }
+
       return {
         batch,
         affectedCount: changedItems.length,
@@ -271,6 +276,7 @@ export const bulkPriceService = {
           db
         );
         restored.push({ productId: current.id, sku: current.sku, name: current.name });
+        serverEventSyncService.emitProductFromActiveStore(db, current.id);
       }
 
       const undoneBatch = bulkPriceRepo.markBatchUndone(

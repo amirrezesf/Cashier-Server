@@ -11,6 +11,7 @@ import { asyncHandler } from '../middleware/errorHandler.ts';
 import { parseListQuery, parsePositiveInt } from '../utils/query.ts';
 import { AppError } from '../utils/errors.ts';
 import { syncService } from '../services/sync.service.ts';
+import { eventSyncService } from '../services/eventSync.service.ts';
 import { backupService } from '../services/backup.service.ts';
 import { syncRepo } from '../repositories/sync.repo.ts';
 
@@ -24,6 +25,31 @@ syncRouter.get(
   '/status',
   asyncHandler((_req, res) => {
     res.json(syncService.getStatusSummary());
+  })
+);
+
+// Two-way Event Sync (Local <-> Server live warehouse & catalog sync)
+syncRouter.get(
+  '/events/status',
+  asyncHandler((_req, res) => {
+    res.json(eventSyncService.getStatus());
+  })
+);
+
+syncRouter.post(
+  '/events/sync-now',
+  asyncHandler(async (_req, res) => {
+    const result = await eventSyncService.syncNow();
+    res.json({ ...result, status: eventSyncService.getStatus() });
+  })
+);
+
+syncRouter.post(
+  '/events/retry-failed',
+  asyncHandler(async (_req, res) => {
+    const queued = eventSyncService.retryFailed();
+    const result = await eventSyncService.syncNow();
+    res.json({ ...result, queued, status: eventSyncService.getStatus() });
   })
 );
 

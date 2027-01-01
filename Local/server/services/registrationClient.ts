@@ -12,6 +12,11 @@ import type {
   CentralRotateTokenResponse,
   CentralValidateLicenseResponse,
 } from '../../shared/licensing.ts';
+import type {
+  SyncEventEnvelope,
+  SyncPullEventsResponse,
+  SyncPushEventsResponse,
+} from '../../shared/eventSync.ts';
 
 function getBaseUrl(): string {
   const raw = (
@@ -221,4 +226,107 @@ export const registrationClient = {
       body,
     });
   },
+
+  async uploadBackupFile(
+    deviceToken: string,
+    params: {
+      buffer: Buffer;
+      filename: string;
+      restore?: boolean;
+      note?: string;
+      timeoutMs?: number;
+    }
+  ): Promise<{
+    ok: boolean;
+    backup?: { id?: number; filename?: string; sizeBytes?: number; createdAt?: string };
+    restored?: boolean;
+  }> {
+    const url = resolveEndpointUrl('/v1/sync/backup');
+    const form = new FormData();
+    const blob = new Blob([new Uint8Array(params.buffer)], { type: 'application/octet-stream' });
+    form.append('file', blob, params.filename);
+    form.append('restore', params.restore === false ? 'false' : 'true');
+    if (params.note) {
+      form.append('note', params.note);
+    }
+
+    const controller = new AbortController();
+    const timeoutMs = Math.max(5_000, params.timeoutMs ?? 60_000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${deviceToken}`,
+        },
+        body: form,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      throw new CentralApiError(
+        isAbort
+          ? 'زمان انتظار برای ارسال فایل پشتیبان به سرور مرکزی به پایان رسید.'
+          : 'امکان برقراری ارتباط با سرور مرکزی برای ارسال فایل پشتیبان وجود ندارد.',
+        503,
+        isAbort ? 'CENTRAL_TIMEOUT' : 'CENTRAL_UNREACHABLE',
+        true
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+
+    let data: Record<string, unknown> | null = null;
+    try {
+      const text = await res.text();
+      data = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+    } catch {
+      data = null;
+    }
+
+    if (!res.ok) {
+      const msg =
+        (typeof data?.message === 'string' && data.message) ||
+        (typeof data?.error === 'string' && data.error) ||
+        `ارسال فایل پشتیبان توسط سرور مرکزی رد شد (کد ${res.status}).`;
+      const code = (typeof data?.code === 'string' && data.code) || `HTTP_${res.status}`;
+      throw new CentralApiError(msg, res.status, code, res.status >= 500 || res.status === 429);
+    }
+
+    return (data ?? { ok: true }) as {
+      ok: boolean;
+      backup?: { id?: number; filename?: string; sizeBytes?: number; createdAt?: string };
+      restored?: boolean;
+    };
+  },
+
+  async pushSyncEvents(
+    deviceToken: string,
+    events: SyncEventEnvelope[]
+  ): Promise<SyncPushEventsResponse> {
+    return callCentralApi<SyncPushEventsResponse>('POST', '/v1/sync/events/push', {
+      body: { events },
+      bearerToken: deviceToken,
+    });
+  },
+
+  async pullSyncEvents(
+    deviceToken: string,
+    sinceSeq: number,
+    limit = 100
+  ): Promise<SyncPullEventsResponse> {
+    const qs = new URLSearchParams({
+      sinceSeq: String(Math.max(0, Math.floor(sinceSeq))),
+      limit: String(Math.min(200, Math.max(1, Math.floor(limit)))),
+    });
+    return callCentralApi<SyncPullEventsResponse>(
+      'GET',
+      `/v1/sync/events/pull?${qs.toString()}`,
+      { bearerToken: deviceToken }
+    );
+  },
 };
+
