@@ -259,6 +259,9 @@ export function SettingsPage() {
   const [defaultLabelSize, setDefaultLabelSize] = useState<ShopSettings['defaultLabelSize']>(
     settings.defaultLabelSize
   );
+  const [defaultInvoicePaperSize, setDefaultInvoicePaperSize] = useState<ShopSettings['defaultInvoicePaperSize']>(
+    settings.defaultInvoicePaperSize || 'a4'
+  );
   const [phone, setPhone] = useState(settings.phone);
   const [address, setAddress] = useState(settings.address);
   const [vatRate, setVatRate] = useState(String(settings.vatRate ?? 10));
@@ -304,6 +307,7 @@ export function SettingsPage() {
     setDisplayCurrency(settings.displayCurrency);
     setAllowNegativeStock(settings.allowNegativeStock);
     setDefaultLabelSize(settings.defaultLabelSize);
+    setDefaultInvoicePaperSize(settings.defaultInvoicePaperSize || 'a4');
     setPhone(settings.phone);
     setAddress(settings.address);
     setVatRate(String(settings.vatRate ?? 10));
@@ -394,6 +398,7 @@ export function SettingsPage() {
       displayCurrency !== settings.displayCurrency ||
       allowNegativeStock !== settings.allowNegativeStock ||
       defaultLabelSize !== settings.defaultLabelSize ||
+      defaultInvoicePaperSize !== (settings.defaultInvoicePaperSize || 'a4') ||
       phone !== settings.phone ||
       address !== settings.address ||
       vatRate !== String(settings.vatRate ?? 10) ||
@@ -409,6 +414,7 @@ export function SettingsPage() {
     displayCurrency,
     allowNegativeStock,
     defaultLabelSize,
+    defaultInvoicePaperSize,
     phone,
     address,
     vatRate,
@@ -485,6 +491,7 @@ export function SettingsPage() {
           displayCurrency,
           allowNegativeStock,
           defaultLabelSize,
+          defaultInvoicePaperSize,
           phone,
           address,
           vatRate: parsedVat,
@@ -794,7 +801,7 @@ export function SettingsPage() {
                   description="این اطلاعات در بالای اپلیکیشن و سربرگ فاکتورهای A4، A5 و حرارتی نمایش داده می‌شود."
                 >
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div className="sm:col-span-2">
+                    <div>
                       <FieldLabel htmlFor="settings-shop-name">نام فروشگاه *</FieldLabel>
                       <Input
                         id="settings-shop-name"
@@ -820,6 +827,28 @@ export function SettingsPage() {
                         placeholder="021-12345678"
                         className="text-right kpi-value"
                       />
+                    </div>
+
+                    <div>
+                      <FieldLabel htmlFor="settings-invoice-paper-size">
+                        اندازه پیش‌فرض چاپ فاکتور
+                      </FieldLabel>
+                      <GlassSelect
+                        size="lg"
+                        aria-label="اندازه پیش‌فرض چاپ فاکتور"
+                        value={defaultInvoicePaperSize}
+                        onValueChange={(v) =>
+                          setDefaultInvoicePaperSize(v as ShopSettings['defaultInvoicePaperSize'])
+                        }
+                        items={[
+                          { value: 'a4', label: 'A4 رسمی (۲۱۰ × ۲۹۷ میلی‌متر)' },
+                          { value: 'a5', label: 'A5 نیم‌برگ (۱۴۸ × ۲۱۰ میلی‌متر)' },
+                          { value: 'thermal80', label: 'فیش حرارتی ۸۰ میلی‌متر' },
+                        ]}
+                      />
+                      <p className="mt-1.5 text-[12px] text-[var(--app-text-muted)]">
+                        به‌عنوان پیش‌فرض در پنجره چاپ مرورگر و صندوق تنظیم می‌شود.
+                      </p>
                     </div>
 
                     <div>

@@ -596,15 +596,30 @@ export function WarehousesPage() {
                 ? `موجودی کالاها در ${selectedWarehouse.name}`
                 : 'موجودی کالاها به تفکیک انبار'}
             </h2>
-            {selectedWarehouse && (
-              <button
-                type="button"
-                onClick={() => selectWarehouse('')}
-                className="rounded-full bg-[var(--app-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--app-text-muted)] shadow-[var(--app-card-shadow)] hover:bg-[var(--app-pill-hover)] hover:text-[var(--app-text)] cursor-pointer"
-              >
-                نمایش همه انبارها
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedWarehouse && (
+                <button
+                  type="button"
+                  onClick={() => selectWarehouse('')}
+                  className="rounded-full bg-[var(--app-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--app-text-muted)] shadow-[var(--app-card-shadow)] hover:bg-[var(--app-pill-hover)] hover:text-[var(--app-text)] cursor-pointer"
+                >
+                  نمایش همه انبارها
+                </button>
+              )}
+              {canManageProducts && (
+                <Button
+                  variant="filled"
+                  size="sm"
+                  icon={<Plus className="h-4 w-4" />}
+                  onClick={() => {
+                    setEditingProduct(null);
+                    setFormOpen(true);
+                  }}
+                >
+                  افزودن کالا
+                </Button>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">

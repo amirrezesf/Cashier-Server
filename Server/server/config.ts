@@ -33,7 +33,7 @@ export const config = {
   dailyBackupKeepCount: 14,
   storeBackupKeepCount: 20,
   sessionTtlDays: 7,
-  cookieName: 'shop_session',
+  cookieName: 'central_store_session',
   ownerCookieName: 'central_owner_session',
   sms: {
     provider: process.env.SMS_PROVIDER || 'log',

@@ -606,8 +606,6 @@ dialog {
   }
   #barcode-print-area,
   #barcode-print-area *,
-  #invoice-print-area,
-  #invoice-print-area *,
   #installment-booklet-print-area,
   #installment-booklet-print-area *,
   #report-print-area,
@@ -622,7 +620,6 @@ dialog {
     padding: 8mm !important;
     z-index: 99999 !important;
   }
-  #invoice-print-area,
   #installment-booklet-print-area,
   #report-print-area {
     position: fixed !important;
@@ -638,30 +635,109 @@ dialog {
     padding: 10mm !important;
     z-index: 99999 !important;
   }
-  #invoice-print-area[data-print-template="thermal80"] {
-    width: 80mm !important;
-    max-width: 80mm !important;
-    padding: 3mm !important;
-  }
-  #invoice-print-area[data-print-template="a5"] {
-    width: 148mm !important;
-    max-width: 148mm !important;
-    padding: 6mm !important;
-  }
   .barcode-label-item {
     break-inside: avoid;
     page-break-inside: avoid;
   }
 }
 
-/* On-screen hidden A4 RTL print portal */
-.print-doc-portal {
+/* On-screen hidden print portals */
+.print-doc-portal,
+.invoice-print-portal {
   display: none;
 }
 
 @page {
   size: A4 portrait;
-  margin: 12mm;
+  margin: 10mm;
+}
+
+@media print {
+  body[data-print-mode="invoice"] {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  html:has(body[data-print-mode="invoice"]) {
+    background: #ffffff !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  body[data-print-mode="invoice"] > *:not(.invoice-print-portal) {
+    display: none !important;
+  }
+
+  body[data-print-mode="invoice"] .invoice-print-portal,
+  body[data-print-mode="invoice"] .invoice-print-portal * {
+    visibility: visible !important;
+  }
+
+  body[data-print-mode="invoice"] .invoice-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    direction: rtl !important;
+    font-family: "Vazirmatn", -apple-system, BlinkMacSystemFont, sans-serif !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-sizing: border-box !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-print-mode="invoice"] .invoice-print-portal[data-print-template="thermal80"] {
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 auto !important;
+    font-size: 10px !important;
+  }
+
+  body[data-print-mode="invoice"] .invoice-print-portal[data-paper-size="a5"] {
+    font-size: 10.5px !important;
+  }
+
+  body[data-print-mode="invoice"] .invoice-print-portal table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    table-layout: auto !important;
+  }
+
+  body[data-print-mode="invoice"] .invoice-print-portal thead {
+    display: table-header-group !important;
+  }
+
+  body[data-print-mode="invoice"] .invoice-print-portal tr,
+  body[data-print-mode="invoice"] .invoice-print-portal .invoice-print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body[data-print-mode="invoice"] .invoice-print-portal td,
+  body[data-print-mode="invoice"] .invoice-print-portal th {
+    overflow-wrap: anywhere !important;
+  }
+
+  body[data-print-mode="invoice"] .invoice-print-portal .invoice-print-surface {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+  }
 }
 
 @media print {

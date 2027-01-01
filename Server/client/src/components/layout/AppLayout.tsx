@@ -19,6 +19,7 @@ import { useScanner } from '../../context/ScannerContext.tsx';
 import { useKeyboardShortcuts } from '../../lib/shortcuts.ts';
 import { apiRequest } from '../../lib/api.ts';
 import { SectionTabs } from '../ui/SectionTabs.tsx';
+import { storePath, stripStoreSlug } from '../../lib/storePaths.ts';
 import { toPersianDigits } from '../../../../shared/normalize.ts';
 import { USER_ROLE_LABELS, type DueReminderSummary, type UserRole } from '../../../../shared/types.ts';
 import { toast } from 'sonner';
@@ -57,6 +58,9 @@ export function AppLayout({
   const stockCountsOn = hasFeature('stockCounts');
   const moneyLabel = checksOn ? 'پول و چک' : installmentsOn ? 'پول و اقساط' : 'صندوق و بانک';
 
+  const storeSlug = store?.slug ?? null;
+  const activeSubPath = stripStoreSlug(location.pathname, storeSlug);
+
   useEffect(() => {
     if (!user || !['admin', 'accountant', 'cashier'].includes(user.role) || (!checksOn && !installmentsOn)) {
       setReminderBadge(0);
@@ -67,7 +71,7 @@ export function AppLayout({
       .then((res) => {
         if (cancelled) return;
         setReminderBadge(res.totalBadgeCount || 0);
-        const toastKey = `reminders_toasted_store_${store?.slug || 'default'}_user_${user.id}`;
+        const toastKey = `reminders_toasted_store_${storeSlug || 'default'}_user_${user.id}`;
         if (res.totalBadgeCount > 0 && !sessionStorage.getItem(toastKey)) {
           sessionStorage.setItem(toastKey, '1');
           const parts: string[] = [];
@@ -76,7 +80,7 @@ export function AppLayout({
           toast.warning(`یادآور سررسید: ${parts.join(' و ')}.`, {
             action: {
               label: 'مشاهده',
-              onClick: () => navigate('/reminders'),
+              onClick: () => navigate(storePath(storeSlug, '/reminders')),
             },
             duration: 7000,
           });
@@ -86,39 +90,39 @@ export function AppLayout({
     return () => {
       cancelled = true;
     };
-  }, [user, store?.slug, navigate, checksOn, installmentsOn]);
+  }, [user, storeSlug, navigate, checksOn, installmentsOn]);
 
   // Central Server Store Portal: STRICTLY only the 4 requested top-level sections:
   // انبار و موجودی | کالاها | پول و چک | گزارش‌ها
   const navItems: NavEntry[] = useMemo(
     () => [
       {
-        to: '/warehouses',
+        to: storePath(storeSlug, '/warehouses'),
         label: 'انبار و موجودی',
         fullLabel: 'انبار و موجودی',
         matchPrefixes: ['/warehouses', '/movements', '/serials', '/stock-counts'],
       },
       {
-        to: '/products',
+        to: storePath(storeSlug, '/products'),
         label: 'کالاها',
         fullLabel: 'کالاها و دسته‌بندی',
         matchPrefixes: ['/products', '/categories', '/import-export'],
       },
       {
-        to: '/treasury',
+        to: storePath(storeSlug, '/treasury'),
         label: moneyLabel,
         matchPrefixes: ['/treasury', '/checks', '/installments', '/reminders'],
         roles: ['admin', 'accountant', 'cashier'],
         badge: checksOn || installmentsOn ? reminderBadge : 0,
       },
       {
-        to: '/reports',
+        to: storePath(storeSlug, '/reports'),
         label: 'گزارش‌ها',
         matchPrefixes: ['/reports', '/accounting', '/audit'],
         roles: ['admin', 'accountant', 'cashier'],
       },
     ],
-    [reminderBadge, moneyLabel, checksOn, installmentsOn]
+    [storeSlug, reminderBadge, moneyLabel, checksOn, installmentsOn]
   );
 
   const visibleNav = useMemo(
@@ -127,52 +131,56 @@ export function AppLayout({
   );
 
   const isNavActive = (item: NavEntry) =>
-    item.matchPrefixes.some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`));
+    item.matchPrefixes.some((p) => activeSubPath === p || activeSubPath.startsWith(`${p}/`));
 
   const mobileTabs = useMemo(() => {
+    const warehousesHref = storePath(storeSlug, '/warehouses');
+    const productsHref = storePath(storeSlug, '/products');
+    const treasuryHref = storePath(storeSlug, '/treasury');
+    const reportsHref = storePath(storeSlug, '/reports');
     const all = [
       {
-        value: '/warehouses',
+        value: warehousesHref,
         label: 'انبار',
         icon: <Warehouse className="h-4 w-4" />,
-        href: '/warehouses',
+        href: warehousesHref,
         matchPrefixes: ['/warehouses', '/movements', '/serials', '/stock-counts'],
       },
       {
-        value: '/products',
+        value: productsHref,
         label: 'کالاها',
         icon: <Package className="h-4 w-4" />,
-        href: '/products',
+        href: productsHref,
         matchPrefixes: ['/products', '/categories', '/import-export'],
       },
       ...(user && ['admin', 'accountant', 'cashier'].includes(user.role)
         ? [
             {
-              value: '/treasury',
+              value: treasuryHref,
               label: moneyLabel,
               icon: <WalletCards className="h-4 w-4" />,
-              href: '/treasury',
+              href: treasuryHref,
               matchPrefixes: ['/treasury', '/checks', '/installments', '/reminders'],
             },
             {
-              value: '/reports',
+              value: reportsHref,
               label: 'گزارش‌ها',
               icon: <BarChart3 className="h-4 w-4" />,
-              href: '/reports',
+              href: reportsHref,
               matchPrefixes: ['/reports', '/accounting', '/audit'],
             },
           ]
         : []),
     ];
     return all;
-  }, [user, moneyLabel]);
+  }, [storeSlug, user, moneyLabel]);
 
   useKeyboardShortcuts([
     { key: 'KeyB', alt: true, handler: () => openCameraScanner() },
-    { key: 'Digit1', alt: true, handler: () => navigate('/warehouses') },
-    { key: 'Digit2', alt: true, handler: () => navigate('/products') },
-    { key: 'Digit3', alt: true, handler: () => navigate('/movements') },
-    ...(stockCountsOn ? [{ key: 'Digit4', alt: true, handler: () => navigate('/stock-counts') }] : []),
+    { key: 'Digit1', alt: true, handler: () => navigate(storePath(storeSlug, '/warehouses')) },
+    { key: 'Digit2', alt: true, handler: () => navigate(storePath(storeSlug, '/products')) },
+    { key: 'Digit3', alt: true, handler: () => navigate(storePath(storeSlug, '/movements')) },
+    ...(stockCountsOn ? [{ key: 'Digit4', alt: true, handler: () => navigate(storePath(storeSlug, '/stock-counts')) }] : []),
   ]);
 
   const handleLogout = async () => {
@@ -192,7 +200,7 @@ export function AppLayout({
           <header className="flex h-[58px] items-center justify-between gap-2 rounded-full bg-[var(--app-surface)] px-3 shadow-[var(--app-card-shadow)] sm:px-4">
             {/* Right (RTL start): Brand */}
             <Link
-              to="/warehouses"
+              to={storePath(storeSlug, '/warehouses')}
               className="flex min-w-0 shrink-0 items-center gap-2.5 rounded-full py-1 pl-2 pr-1 transition-opacity hover:opacity-85"
             >
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1f1f1f] text-white dark:bg-[#f4f5f7] dark:text-[#14181f]">
@@ -261,7 +269,7 @@ export function AppLayout({
               </button>
               {remindersEnabled && user && ['admin', 'accountant', 'cashier'].includes(user.role) && (
                 <Link
-                  to="/reminders"
+                  to={storePath(storeSlug, '/reminders')}
                   aria-label="یادآور سررسیدها"
                   title="یادآور سررسیدها"
                   className="relative flex h-9 w-9 items-center justify-center rounded-full bg-[var(--app-canvas)] text-[var(--app-text-muted)] transition-colors hover:bg-[var(--app-pill-hover)] hover:text-[var(--app-text)]"
@@ -332,7 +340,7 @@ export function AppLayout({
           items={mobileTabs.map(({ matchPrefixes: _mp, ...tab }) => tab)}
           value={
             mobileTabs.find((t) =>
-              t.matchPrefixes.some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
+              t.matchPrefixes.some((p) => activeSubPath === p || activeSubPath.startsWith(`${p}/`))
             )?.value || mobileTabs[0].value
           }
           onValueChange={(val) => navigate(val)}

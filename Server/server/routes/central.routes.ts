@@ -35,9 +35,16 @@ const createStoreSchema = z.object({
   licenseExpiresAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   maxUsers: z.number().int().min(1).max(100).optional(),
   maxDevices: z.number().int().min(1).max(50).optional(),
-  adminUsername: z.string().trim().min(3).max(60),
+  adminUsername: z
+    .string()
+    .trim()
+    .min(3, 'نام کاربری مدیر فروشگاه باید حداقل ۳ کاراکتر باشد.')
+    .max(80, 'نام کاربری بیش از حد طولانی است.'),
   adminFullName: z.string().trim().max(120).optional(),
-  adminPassword: z.string().min(4).max(120),
+  adminPassword: z
+    .string()
+    .min(8, 'رمز عبور مدیر فروشگاه باید حداقل ۸ کاراکتر باشد.')
+    .max(128, 'رمز عبور بیش از حد طولانی است.'),
   seedSampleData: z.boolean().optional(),
 });
 
@@ -61,9 +68,16 @@ const licenseActionSchema = z.object({
 });
 
 const createStoreUserSchema = z.object({
-  username: z.string().trim().min(3).max(60),
-  fullName: z.string().trim().min(2).max(120),
-  password: z.string().min(4).max(120),
+  username: z
+    .string()
+    .trim()
+    .min(3, 'نام کاربری باید حداقل ۳ کاراکتر باشد.')
+    .max(80, 'نام کاربری بیش از حد طولانی است.'),
+  fullName: z.string().trim().min(2, 'نام و نام خانوادگی را وارد کنید.').max(120),
+  password: z
+    .string()
+    .min(8, 'رمز عبور باید حداقل ۸ کاراکتر باشد.')
+    .max(128, 'رمز عبور بیش از حد طولانی است.'),
   role: z.enum(['admin', 'cashier', 'warehouse', 'accountant']),
 });
 
@@ -351,7 +365,12 @@ centralAdminRouter.post(
 centralAdminRouter.post(
   '/stores/:id/users/:userId/password',
   asyncHandler(async (req, res) => {
-    const schema = z.object({ newPassword: z.string().min(4).max(120) });
+    const schema = z.object({
+      newPassword: z
+        .string()
+        .min(8, 'رمز عبور جدید باید حداقل ۸ کاراکتر باشد.')
+        .max(128, 'رمز عبور بیش از حد طولانی است.'),
+    });
     const parsed = schema.parse(req.body);
     await centralService.resetStoreUserPassword(
       Number(req.params.id),

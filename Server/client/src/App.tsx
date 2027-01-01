@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Spinner } from 'glisse';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { ThemeProvider } from './context/ThemeContext.tsx';
@@ -21,26 +21,178 @@ import { InstallmentsPage } from './pages/InstallmentsPage.tsx';
 import { RemindersPage } from './pages/RemindersPage.tsx';
 import { AccountingPage } from './pages/AccountingPage.tsx';
 import { ReportsPage } from './pages/ReportsPage.tsx';
+import { STORE_SUB_PATHS, storePath } from './lib/storePaths.ts';
 
 import type { UserRole } from '../../shared/types.ts';
 
-export function getDefaultRouteForRole(_role?: UserRole): string {
-  return '/warehouses';
+export function getDefaultRouteForRole(_role?: UserRole, slug?: string | null): string {
+  return slug ? storePath(slug, '/warehouses') : '/login';
+}
+
+function LegacyStoreRedirect({ subPath }: { subPath: string }) {
+  const { user, store } = useAuth();
+  const location = useLocation();
+  if (user && store?.slug) {
+    return (
+      <Navigate
+        to={`${storePath(store.slug, subPath)}${location.search}${location.hash}`}
+        replace
+      />
+    );
+  }
+  return <Navigate to="/login" replace />;
+}
+
+function StoreRouteGuard() {
+  const { slug = '', '*': splat = '' } = useParams<{ slug: string; '*': string }>();
+  const { user, store, hasFeature } = useAuth();
+  const location = useLocation();
+
+  const normalizedSlug = slug.trim().toLowerCase();
+  const activeSlug = store?.slug?.toLowerCase() ?? null;
+  const subPath = splat ? `/${splat}` : '/warehouses';
+
+  if (!user || !activeSlug) {
+    return <Navigate to={normalizedSlug ? `/login/${encodeURIComponent(normalizedSlug)}` : '/login'} replace />;
+  }
+
+  if (normalizedSlug !== activeSlug) {
+    return (
+      <Navigate
+        to={`${storePath(activeSlug, subPath)}${location.search}${location.hash}`}
+        replace
+      />
+    );
+  }
+
+  const homeRoute = storePath(activeSlug, '/warehouses');
+  const remindersEnabled = hasFeature('checks') || hasFeature('installments') || hasFeature('smsReminders');
+
+  return (
+    <Routes>
+      <Route index element={<Navigate to={homeRoute} replace />} />
+
+      {/* Section 1: انبار و موجودی */}
+      <Route path="warehouses" element={<WarehousesPage />} />
+      <Route path="movements" element={<MovementsPage />} />
+      <Route
+        path="serials"
+        element={hasFeature('serials') ? <SerialsPage /> : <Navigate to={homeRoute} replace />}
+      />
+      <Route
+        path="stock-counts"
+        element={hasFeature('stockCounts') ? <StockCountsPage /> : <Navigate to={homeRoute} replace />}
+      />
+
+      {/* Section 2: کالاها */}
+      <Route path="products" element={<ProductsPage />} />
+      <Route path="categories" element={<CategoriesPage />} />
+      <Route
+        path="import-export"
+        element={
+          ['admin', 'warehouse', 'accountant'].includes(user.role) ? (
+            <ImportExportPage />
+          ) : (
+            <Navigate to={homeRoute} replace />
+          )
+        }
+      />
+
+      {/* Section 3: پول و چک */}
+      <Route
+        path="treasury"
+        element={
+          ['admin', 'accountant', 'cashier'].includes(user.role) ? (
+            <TreasuryPage />
+          ) : (
+            <Navigate to={homeRoute} replace />
+          )
+        }
+      />
+      <Route
+        path="checks"
+        element={
+          hasFeature('checks') && ['admin', 'accountant', 'cashier'].includes(user.role) ? (
+            <ChecksPage />
+          ) : (
+            <Navigate to={homeRoute} replace />
+          )
+        }
+      />
+      <Route
+        path="installments"
+        element={
+          hasFeature('installments') && ['admin', 'accountant', 'cashier'].includes(user.role) ? (
+            <InstallmentsPage />
+          ) : (
+            <Navigate to={homeRoute} replace />
+          )
+        }
+      />
+      <Route
+        path="reminders"
+        element={
+          remindersEnabled && ['admin', 'accountant', 'cashier'].includes(user.role) ? (
+            <RemindersPage />
+          ) : (
+            <Navigate to={homeRoute} replace />
+          )
+        }
+      />
+
+      {/* Section 4: گزارش‌ها */}
+      <Route
+        path="reports"
+        element={
+          ['admin', 'accountant', 'cashier'].includes(user.role) ? (
+            <ReportsPage />
+          ) : (
+            <Navigate to={homeRoute} replace />
+          )
+        }
+      />
+      <Route
+        path="accounting"
+        element={
+          hasFeature('accounting') && ['admin', 'accountant'].includes(user.role) ? (
+            <AccountingPage />
+          ) : (
+            <Navigate to={homeRoute} replace />
+          )
+        }
+      />
+      <Route
+        path="audit"
+        element={
+          ['admin', 'accountant'].includes(user.role) ? (
+            <AuditLogPage />
+          ) : (
+            <Navigate to={homeRoute} replace />
+          )
+        }
+      />
+
+      <Route path="*" element={<Navigate to={homeRoute} replace />} />
+    </Routes>
+  );
 }
 
 function AuthenticatedRoutes() {
-  const { user, owner, loading, hasFeature } = useAuth();
+  const { user, store, owner, loading } = useAuth();
   const navigate = useNavigate();
   const { onNavigateToProduct, onCreateProductWithBarcode } = useScanner();
+  const activeSlug = store?.slug ?? null;
 
   useEffect(() => {
     onNavigateToProduct((productId) => {
-      navigate(`/products?open=${productId}`);
+      if (!activeSlug) return;
+      navigate(storePath(activeSlug, `/products?open=${productId}`));
     });
     onCreateProductWithBarcode((barcode) => {
-      navigate(`/products?new=1&barcode=${encodeURIComponent(barcode)}`);
+      if (!activeSlug) return;
+      navigate(storePath(activeSlug, `/products?new=1&barcode=${encodeURIComponent(barcode)}`));
     });
-  }, [navigate, onNavigateToProduct, onCreateProductWithBarcode]);
+  }, [navigate, activeSlug, onNavigateToProduct, onCreateProductWithBarcode]);
 
   if (loading) {
     return (
@@ -51,9 +203,8 @@ function AuthenticatedRoutes() {
     );
   }
 
-  const homeRoute = '/warehouses';
-  const remindersEnabled = hasFeature('checks') || hasFeature('installments') || hasFeature('smsReminders');
-  const rootTarget = owner ? '/admin' : user ? homeRoute : '/login';
+  const homeRoute = activeSlug ? storePath(activeSlug, '/warehouses') : '/login';
+  const rootTarget = owner ? '/admin' : user && activeSlug ? homeRoute : '/login';
 
   return (
     <Routes>
@@ -68,115 +219,18 @@ function AuthenticatedRoutes() {
       {/* Root redirect */}
       <Route path="/" element={<Navigate to={rootTarget} replace />} />
 
-      {/* Store Portal — STRICTLY limited to the 4 requested sections:
-          1) انبار و موجودی (/warehouses, /movements, /serials, /stock-counts)
-          2) کالاها (/products, /categories, /import-export)
-          3) پول و چک (/treasury, /checks, /installments, /reminders)
-          4) گزارش‌ها (/reports, /accounting, /audit)
+      {/* Redirect legacy un-prefixed store URLs to /:slug/... */}
+      {STORE_SUB_PATHS.map((subPath) => (
+        <Route key={subPath} path={subPath} element={<LegacyStoreRedirect subPath={subPath} />} />
+      ))}
+
+      {/* Store Portal scoped under /:slug/* — STRICTLY limited to the 4 requested sections:
+          1) انبار و موجودی (/:slug/warehouses, /movements, /serials, /stock-counts)
+          2) کالاها (/:slug/products, /categories, /import-export)
+          3) پول و چک (/:slug/treasury, /checks, /installments, /reminders)
+          4) گزارش‌ها (/:slug/reports, /accounting, /audit)
       */}
-      {user ? (
-        <>
-          {/* Section 1: انبار و موجودی */}
-          <Route path="/warehouses" element={<WarehousesPage />} />
-          <Route path="/movements" element={<MovementsPage />} />
-          <Route
-            path="/serials"
-            element={hasFeature('serials') ? <SerialsPage /> : <Navigate to={homeRoute} replace />}
-          />
-          <Route
-            path="/stock-counts"
-            element={hasFeature('stockCounts') ? <StockCountsPage /> : <Navigate to={homeRoute} replace />}
-          />
-
-          {/* Section 2: کالاها */}
-          <Route path="/products" element={<ProductsPage />} />
-          <Route path="/categories" element={<CategoriesPage />} />
-          <Route
-            path="/import-export"
-            element={
-              ['admin', 'warehouse', 'accountant'].includes(user.role) ? (
-                <ImportExportPage />
-              ) : (
-                <Navigate to={homeRoute} replace />
-              )
-            }
-          />
-
-          {/* Section 3: پول و چک */}
-          <Route
-            path="/treasury"
-            element={
-              ['admin', 'accountant', 'cashier'].includes(user.role) ? (
-                <TreasuryPage />
-              ) : (
-                <Navigate to={homeRoute} replace />
-              )
-            }
-          />
-          <Route
-            path="/checks"
-            element={
-              hasFeature('checks') && ['admin', 'accountant', 'cashier'].includes(user.role) ? (
-                <ChecksPage />
-              ) : (
-                <Navigate to={homeRoute} replace />
-              )
-            }
-          />
-          <Route
-            path="/installments"
-            element={
-              hasFeature('installments') && ['admin', 'accountant', 'cashier'].includes(user.role) ? (
-                <InstallmentsPage />
-              ) : (
-                <Navigate to={homeRoute} replace />
-              )
-            }
-          />
-          <Route
-            path="/reminders"
-            element={
-              remindersEnabled && ['admin', 'accountant', 'cashier'].includes(user.role) ? (
-                <RemindersPage />
-              ) : (
-                <Navigate to={homeRoute} replace />
-              )
-            }
-          />
-
-          {/* Section 4: گزارش‌ها */}
-          <Route
-            path="/reports"
-            element={
-              ['admin', 'accountant', 'cashier'].includes(user.role) ? (
-                <ReportsPage />
-              ) : (
-                <Navigate to={homeRoute} replace />
-              )
-            }
-          />
-          <Route
-            path="/accounting"
-            element={
-              hasFeature('accounting') && ['admin', 'accountant'].includes(user.role) ? (
-                <AccountingPage />
-              ) : (
-                <Navigate to={homeRoute} replace />
-              )
-            }
-          />
-          <Route
-            path="/audit"
-            element={
-              ['admin', 'accountant'].includes(user.role) ? (
-                <AuditLogPage />
-              ) : (
-                <Navigate to={homeRoute} replace />
-              )
-            }
-          />
-        </>
-      ) : null}
+      <Route path="/:slug/*" element={<StoreRouteGuard />} />
 
       <Route path="*" element={<Navigate to={rootTarget} replace />} />
     </Routes>

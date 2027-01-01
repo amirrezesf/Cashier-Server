@@ -95,6 +95,16 @@ export function StoreFormModal({ open, editingStore, onClose, onSaved }: StoreFo
         onSaved(res.store);
         onClose();
       } else {
+        if (adminUsername.trim().length < 3 || adminUsername.trim().length > 80) {
+          toast.error('نام کاربری مدیر فروشگاه باید بین ۳ تا ۸۰ کاراکتر باشد.');
+          setSubmitting(false);
+          return;
+        }
+        if (adminPassword.length < 8) {
+          toast.error('رمز عبور مدیر فروشگاه باید حداقل ۸ کاراکتر باشد.');
+          setSubmitting(false);
+          return;
+        }
         const res = await apiRequest<{ store: StoreSummary; apiKey: string }>('/api/admin/stores', {
           method: 'POST',
           body: JSON.stringify({
@@ -297,7 +307,16 @@ export function StoreFormModal({ open, editingStore, onClose, onSaved }: StoreFo
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
                     <label className="block text-[11.5px] text-[var(--app-text-muted)]">نام کاربری *</label>
-                    <Input value={adminUsername} onValueChange={setAdminUsername} dir="ltr" className="text-left" required />
+                    <Input
+                      value={adminUsername}
+                      onValueChange={setAdminUsername}
+                      dir="ltr"
+                      className="text-left"
+                      minLength={3}
+                      maxLength={80}
+                      placeholder="حداقل ۳ کاراکتر"
+                      required
+                    />
                   </div>
                   <div className="space-y-1">
                     <label className="block text-[11.5px] text-[var(--app-text-muted)]">رمز عبور *</label>
@@ -307,7 +326,9 @@ export function StoreFormModal({ open, editingStore, onClose, onSaved }: StoreFo
                       onValueChange={setAdminPassword}
                       dir="ltr"
                       className="text-left"
-                      placeholder="حداقل ۴ کاراکتر"
+                      minLength={8}
+                      maxLength={128}
+                      placeholder="حداقل ۸ کاراکتر"
                       required
                     />
                   </div>

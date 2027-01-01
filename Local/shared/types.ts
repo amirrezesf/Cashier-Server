@@ -73,6 +73,7 @@ export interface ShopSettings {
   displayCurrency: 'toman' | 'rial';
   allowNegativeStock: boolean;
   defaultLabelSize: '40x25' | '50x30' | '58x40';
+  defaultInvoicePaperSize: 'a4' | 'a5' | 'thermal80';
   phone: string;
   address: string;
   vatRate: number;

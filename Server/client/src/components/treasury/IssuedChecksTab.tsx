@@ -12,6 +12,8 @@ import { PartySearchSelect } from '../ui/EntitySearchSelect.tsx';
 import { JalaliDatePicker } from '../ui/JalaliDatePicker.tsx';
 import { Textarea } from '../ui/Textarea.tsx';
 import { apiGet, apiRequest, buildQueryString } from '../../lib/api.ts';
+import { useAuth } from '../../context/AuthContext.tsx';
+import { storePath } from '../../lib/storePaths.ts';
 import { formatMoney, formatNumber, parseNumberInput } from '../../../../shared/normalize.ts';
 import { formatJalali, todayIsoDate } from '../../../../shared/jalali.ts';
 import {
@@ -58,6 +60,7 @@ export function IssuedChecksTab({
   openCreateSignal = 0,
   onCreateSignalHandled,
 }: IssuedChecksTabProps) {
+  const { store } = useAuth();
   const divisor = currency === 'toman' ? 10 : 1;
   const unitLabel = currency === 'toman' ? 'تومان' : 'ریال';
   const activeAccounts = accounts.filter((a) => a.isActive);
@@ -404,7 +407,7 @@ export function IssuedChecksTab({
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              to="/checks"
+              to={storePath(store?.slug, '/checks')}
               className="inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--app-pill-bg)] px-3.5 text-[13px] font-medium text-[var(--app-text)] transition-colors hover:bg-[var(--app-pill-hover)]"
             >
               <ExternalLink className="h-3.5 w-3.5 text-[var(--app-text-muted)]" />

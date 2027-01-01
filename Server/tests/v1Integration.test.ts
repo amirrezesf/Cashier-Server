@@ -780,4 +780,20 @@ describe('Server <-> Local End-to-End API Integration (v1 Licensing, Entitlement
     expect(statusAfter.device_authorized).toBe(false);
     expect(statusAfter.license_status).toBe('REVOKED');
   });
+
+  it('enforces 8-character minimum password for central store accounts matching setup rules', async () => {
+    await expect(
+      centralServiceRef.createStore(
+        {
+          name: 'Short Pass Store',
+          slug: 'short-pass-store',
+          adminUsername: 'shortadmin',
+          adminFullName: 'Short Admin',
+          adminPassword: '1234',
+        },
+        ownerObj,
+        '127.0.0.1'
+      )
+    ).rejects.toThrow(/۸|8/);
+  });
 });

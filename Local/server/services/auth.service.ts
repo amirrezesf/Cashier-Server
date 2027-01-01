@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from '../utils/password.ts';
 import { generateSessionToken, hashSessionToken, sessionExpiryIso } from '../utils/session.ts';
 import { AppError } from '../utils/errors.ts';
 import { logAudit } from './audit.service.ts';
+import { eventSyncService } from './eventSync.service.ts';
 import { settingsRepo } from '../repositories/settings.repo.ts';
 import { DEFAULT_FEATURES, normalizeFeaturePatch, type FeatureFlags } from '../../shared/features.ts';
 import type { AuthUser, UserRole } from '../../shared/types.ts';
@@ -64,6 +65,10 @@ export const authService = {
         seedDatabase(db, user.id);
       }
 
+      // Queue initial warehouses, categories, products, and opening movements once
+      // BEFORE seedDemoData runs (demo invoices emit their own live events automatically).
+      eventSyncService.enqueueInitialSnapshot(db);
+
       const token = generateSessionToken();
       usersRepo.createSession(
         {
@@ -94,6 +99,9 @@ export const authService = {
     if (input.seedSampleData) {
       seedDemoData(result.user, input.ipAddress);
     }
+
+    // Trigger an immediate initial push/pull cycle when connected to the central server
+    eventSyncService.scheduleKick();
 
     return result;
   },

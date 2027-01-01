@@ -72,6 +72,7 @@ export const updateSettingsSchema = z.object({
   displayCurrency: z.enum(['toman', 'rial']).optional(),
   allowNegativeStock: z.boolean().optional(),
   defaultLabelSize: z.enum(['40x25', '50x30', '58x40']).optional(),
+  defaultInvoicePaperSize: z.enum(['a4', 'a5', 'thermal80']).optional(),
   phone: z.preprocess(cleanText, z.string().max(40)).optional(),
   address: z.preprocess(cleanText, z.string().max(300)).optional(),
   vatRate: numericField('نرخ مالیات نامعتبر است').refine((n) => n >= 0 && n <= 100, 'نرخ مالیات باید بین ۰ تا ۱۰۰ درصد باشد').optional(),

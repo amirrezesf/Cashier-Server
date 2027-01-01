@@ -154,12 +154,25 @@ export function StoreManageModal({
 
   const handleCreateUser = async () => {
     if (!store) return;
+    const trimmedUsername = newUsername.trim();
+    if (newFullName.trim().length < 2) {
+      toast.error('نام و نام خانوادگی باید حداقل ۲ حرف باشد.');
+      return;
+    }
+    if (trimmedUsername.length < 3 || trimmedUsername.length > 80) {
+      toast.error('نام کاربری باید بین ۳ تا ۸۰ کاراکتر باشد.');
+      return;
+    }
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      toast.error('رمز عبور باید حداقل ۸ کاراکتر باشد.');
+      return;
+    }
     setBusy(true);
     try {
       await apiRequest(`/api/admin/stores/${store.id}/users`, {
         method: 'POST',
         body: JSON.stringify({
-          username: newUsername.trim(),
+          username: trimmedUsername,
           fullName: newFullName.trim(),
           password: newPassword,
           role: newRole,
@@ -180,6 +193,10 @@ export function StoreManageModal({
 
   const handleResetPassword = async (userId: number) => {
     if (!store) return;
+    if (resetPassword.length < 8 || resetPassword.length > 128) {
+      toast.error('رمز عبور جدید باید حداقل ۸ کاراکتر باشد.');
+      return;
+    }
     setBusy(true);
     try {
       await apiRequest(`/api/admin/stores/${store.id}/users/${userId}/password`, {
@@ -519,9 +536,11 @@ export function StoreManageModal({
                             type="password"
                             value={resetPassword}
                             onValueChange={setResetPassword}
-                            placeholder="رمز جدید"
+                            placeholder="حداقل ۸ کاراکتر"
+                            minLength={8}
+                            maxLength={128}
                             dir="ltr"
-                            className="w-32 text-left"
+                            className="w-36 text-left"
                           />
                           <Button size="sm" variant="filled" loading={busy} onClick={() => void handleResetPassword(u.id)}>
                             ثبت
@@ -549,8 +568,8 @@ export function StoreManageModal({
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Input value={newFullName} onValueChange={setNewFullName} placeholder="نام و نام خانوادگی" />
-                  <Input value={newUsername} onValueChange={setNewUsername} dir="ltr" className="text-left" placeholder="نام کاربری (انگلیسی)" />
-                  <Input type="password" value={newPassword} onValueChange={setNewPassword} dir="ltr" className="text-left" placeholder="رمز عبور" />
+                  <Input value={newUsername} onValueChange={setNewUsername} dir="ltr" className="text-left" placeholder="نام کاربری (حداقل ۳ کاراکتر)" minLength={3} maxLength={80} />
+                  <Input type="password" value={newPassword} onValueChange={setNewPassword} dir="ltr" className="text-left" placeholder="رمز عبور (حداقل ۸ کاراکتر)" minLength={8} maxLength={128} />
                   <select
                     value={newRole}
                     onChange={(e) => setNewRole(e.target.value as UserRole)}

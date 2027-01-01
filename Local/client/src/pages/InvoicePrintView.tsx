@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, Modal, SegmentedControl, Spinner } from 'glisse';
 import { Printer } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
@@ -12,6 +13,39 @@ import {
 } from '../../../shared/types.ts';
 
 export type PrintTemplate = 'a4' | 'a5' | 'thermal80' | 'delivery' | 'warranty';
+type PaperSize = 'a4' | 'a5' | 'thermal80';
+
+const PAGE_STYLE_ELEMENT_ID = 'invoice-page-print-style';
+
+const PAPER_SIZE_LABELS: Record<PaperSize, string> = {
+  a4: 'A4 (۲۱۰ × ۲۹۷)',
+  a5: 'A5 (۱۴۸ × ۲۱۰)',
+  thermal80: 'حرارتی ۸۰ میلی‌متر',
+};
+
+function getPageCss(paperSize: PaperSize): string {
+  if (paperSize === 'thermal80') {
+    return '@page { size: 80mm auto; margin: 2mm; }';
+  }
+  if (paperSize === 'a5') {
+    return '@page { size: A5 portrait; margin: 6mm; }';
+  }
+  return '@page { size: A4 portrait; margin: 8mm; }';
+}
+
+function triggerInvoicePrint(): void {
+  const cleanup = () => {
+    if (document.body.dataset.printMode === 'invoice') {
+      delete document.body.dataset.printMode;
+    }
+    window.removeEventListener('afterprint', cleanup);
+  };
+  document.body.dataset.printMode = 'invoice';
+  window.addEventListener('afterprint', cleanup);
+  window.setTimeout(() => {
+    window.print();
+  }, 80);
+}
 
 interface InvoicePrintModalProps {
   invoiceId: number | null;
@@ -21,18 +55,21 @@ interface InvoicePrintModalProps {
 
 export function InvoicePrintModal({
   invoiceId,
-  initialTemplate = 'a4',
+  initialTemplate,
   onClose,
 }: InvoicePrintModalProps) {
   const { settings } = useAuth();
   const currency = settings.displayCurrency;
-  const [template, setTemplate] = useState<PrintTemplate>(initialTemplate);
+  const defaultPaper: PaperSize = settings.defaultInvoicePaperSize || 'a4';
+  const resolvedInitial: PrintTemplate = initialTemplate ?? defaultPaper;
+
+  const [template, setTemplate] = useState<PrintTemplate>(resolvedInitial);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    setTemplate(initialTemplate);
-  }, [initialTemplate, invoiceId]);
+    setTemplate(initialTemplate ?? (settings.defaultInvoicePaperSize || 'a4'));
+  }, [initialTemplate, settings.defaultInvoicePaperSize, invoiceId]);
 
   useEffect(() => {
     if (!invoiceId) {
@@ -46,70 +83,63 @@ export function InvoicePrintModal({
       .finally(() => setLoading(false));
   }, [invoiceId]);
 
+  const effectivePaperSize: PaperSize =
+    template === 'thermal80'
+      ? 'thermal80'
+      : template === 'a5'
+        ? 'a5'
+        : template === 'a4'
+          ? 'a4'
+          : defaultPaper === 'a5'
+            ? 'a5'
+            : 'a4';
+
+  // Keep a dynamic @page rule synchronized with the selected template while the modal is open
+  // so Chrome's print popup automatically presets A4 / A5 / 80mm paper size.
+  useEffect(() => {
+    if (!invoiceId) {
+      document.getElementById(PAGE_STYLE_ELEMENT_ID)?.remove();
+      if (document.body.dataset.printMode === 'invoice') {
+        delete document.body.dataset.printMode;
+      }
+      return;
+    }
+    let styleEl = document.getElementById(PAGE_STYLE_ELEMENT_ID) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = PAGE_STYLE_ELEMENT_ID;
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = getPageCss(effectivePaperSize);
+
+    return () => {
+      document.getElementById(PAGE_STYLE_ELEMENT_ID)?.remove();
+      if (document.body.dataset.printMode === 'invoice') {
+        delete document.body.dataset.printMode;
+      }
+    };
+  }, [invoiceId, effectivePaperSize]);
+
   const widthClass =
     template === 'thermal80'
       ? 'max-w-[302px] text-[11px]'
-      : template === 'a5'
-        ? 'max-w-[560px] text-xs'
+      : effectivePaperSize === 'a5'
+        ? 'max-w-[559px] text-[11.5px]'
         : 'max-w-[794px] text-xs';
 
   const serialItems = (invoice?.items || []).filter((it) => it.serialNumbers.length > 0 || it.warrantyMonths > 0);
 
-  return (
-    <Modal
-      open={invoiceId !== null}
-      onOpenChange={(o) => {
-        if (!o) onClose();
-      }}
-      title={invoice ? `چاپ ${INVOICE_TYPE_LABELS[invoice.type]} ${invoice.invoiceNumber}` : 'پیش‌نمایش چاپ'}
-      footer={
-        <div className="flex items-center gap-2">
-          <Button variant="glass" onClick={onClose}>
-            بستن
-          </Button>
-          <Button
-            variant="filled"
-            icon={<Printer className="h-4 w-4" />}
-            disabled={!invoice}
-            onClick={() => window.print()}
-          >
-            چاپ سند
-          </Button>
-        </div>
-      }
+  const invoiceSheet = invoice ? (
+    <div
+      data-print-template={template}
+      dir="rtl"
+      className={`invoice-print-surface mx-auto bg-white text-black ${
+        effectivePaperSize === 'a5' ? 'p-4' : template === 'thermal80' ? 'p-3' : 'p-5'
+      } shadow-sm ${widthClass}`}
     >
-      <div className="w-full max-w-4xl space-y-4">
-        <div className="flex flex-wrap items-center justify-center">
-          <SegmentedControl
-            size="sm"
-            value={template}
-            onValueChange={(v) => setTemplate(v as PrintTemplate)}
-            items={[
-              { value: 'a4', label: 'A4 رسمی' },
-              { value: 'a5', label: 'A5' },
-              { value: 'thermal80', label: 'فیش حرارتی ۸۰' },
-              { value: 'delivery', label: 'حواله تحویل' },
-              { value: 'warranty', label: 'برگه گارانتی' },
-            ]}
-          />
-        </div>
-
-        {loading || !invoice ? (
-          <div className="flex items-center justify-center py-12 gap-2 text-sm text-[var(--lg-muted)]">
-            <Spinner size="md" />
-            <span>در حال آماده‌سازی نسخه چاپی...</span>
-          </div>
-        ) : (
-          <div className="max-h-[65vh] overflow-auto rounded-xl border border-[var(--app-border)] bg-neutral-100 p-4 dark:bg-neutral-900">
-            <div
-              id="invoice-print-area"
-              data-print-template={template}
-              dir="rtl"
-              className={`mx-auto bg-white text-black p-5 shadow-sm ${widthClass}`}
-            >
-              {/* Shop Header */}
-              <div className={`border-b border-black/20 pb-3 mb-3 ${template === 'thermal80' ? 'text-center' : 'flex items-start justify-between gap-4'}`}>
-                <div className={template === 'thermal80' ? 'space-y-1' : 'flex items-start gap-3'}>
+      {/* Shop Header */}
+      <div className={`invoice-print-avoid-break border-b border-black/20 pb-3 mb-3 ${template === 'thermal80' ? 'text-center' : 'flex items-start justify-between gap-4'}`}>
+        <div className={template === 'thermal80' ? 'space-y-1' : 'flex items-start gap-3'}>
                   {settings.shopLogoUrl && (
                     <img
                       src={settings.shopLogoUrl}
@@ -151,7 +181,7 @@ export function InvoicePrintModal({
               </div>
 
               {/* Customer / Party block */}
-              <div className="mb-3 rounded border border-black/15 bg-neutral-50 p-2.5 text-[11px] grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <div className={`invoice-print-avoid-break mb-3 rounded border border-black/15 bg-neutral-50 p-2.5 text-[11px] grid gap-1.5 ${template === 'thermal80' ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
                 <div>
                   <strong>طرف حساب:</strong> {invoice.partyName || 'مشتری حضوری (نقدی)'}
                   {invoice.partyCompany ? ` (${invoice.partyCompany})` : ''}
@@ -323,7 +353,7 @@ export function InvoicePrintModal({
                   </table>
 
                   {/* Totals Summary */}
-                  <div className={`space-y-1 text-[11px] ${template === 'thermal80' ? '' : 'mr-auto max-w-xs border border-black/20 rounded p-2.5 bg-neutral-50'}`}>
+                  <div className={`invoice-print-avoid-break space-y-1 text-[11px] ${template === 'thermal80' ? '' : 'mr-auto max-w-xs border border-black/20 rounded p-2.5 bg-neutral-50'}`}>
                     <div className="flex justify-between tabular-nums">
                       <span>جمع اقلام:</span>
                       <span>{formatMoney(invoice.subtotalRial, currency)}</span>
@@ -372,7 +402,7 @@ export function InvoicePrintModal({
 
                   {/* Settlements */}
                   {invoice.settlements && invoice.settlements.length > 0 && (
-                    <div className="text-[10px] border-t border-dashed border-black/25 pt-2 space-y-0.5">
+                    <div className="invoice-print-avoid-break text-[10px] border-t border-dashed border-black/25 pt-2 space-y-0.5">
                       <div className="font-semibold">نحوه تسویه:</div>
                       {invoice.settlements.map((s, idx) => (
                         <div key={idx} className="flex justify-between tabular-nums">
@@ -389,7 +419,7 @@ export function InvoicePrintModal({
               )}
 
               {/* Footer & signatures */}
-              <div className="mt-5 border-t border-black/20 pt-3 text-[10px] text-neutral-700 space-y-3">
+              <div className="invoice-print-avoid-break mt-5 border-t border-black/20 pt-3 text-[10px] text-neutral-700 space-y-3">
                 {settings.invoiceFooter && <div className="text-center">{settings.invoiceFooter}</div>}
                 {template !== 'thermal80' && (
                   <div className="grid grid-cols-2 gap-8 pt-6 text-center font-medium">
@@ -400,10 +430,80 @@ export function InvoicePrintModal({
                   </div>
                 )}
               </div>
+    </div>
+  ) : null;
+
+  return (
+    <>
+      <Modal
+        open={invoiceId !== null}
+        onOpenChange={(o) => {
+          if (!o) onClose();
+        }}
+        title={invoice ? `چاپ ${INVOICE_TYPE_LABELS[invoice.type]} ${invoice.invoiceNumber}` : 'پیش‌نمایش چاپ'}
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <span className="text-[11.5px] text-[var(--lg-muted)] tabular-nums">
+              کاغذ پیش‌فرض چاپ: {PAPER_SIZE_LABELS[effectivePaperSize]}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button variant="glass" onClick={onClose}>
+                بستن
+              </Button>
+              <Button
+                variant="filled"
+                icon={<Printer className="h-4 w-4" />}
+                disabled={!invoice}
+                onClick={triggerInvoicePrint}
+              >
+                چاپ سند
+              </Button>
             </div>
           </div>
-        )}
-      </div>
-    </Modal>
+        }
+      >
+        <div className="w-full max-w-4xl space-y-4">
+          <div className="flex flex-wrap items-center justify-center">
+            <SegmentedControl
+              size="sm"
+              value={template}
+              onValueChange={(v) => setTemplate(v as PrintTemplate)}
+              items={[
+                { value: 'a4', label: 'A4 رسمی' },
+                { value: 'a5', label: 'A5' },
+                { value: 'thermal80', label: 'فیش حرارتی ۸۰' },
+                { value: 'delivery', label: 'حواله تحویل' },
+                { value: 'warranty', label: 'برگه گارانتی' },
+              ]}
+            />
+          </div>
+
+          {loading || !invoice ? (
+            <div className="flex items-center justify-center py-12 gap-2 text-sm text-[var(--lg-muted)]">
+              <Spinner size="md" />
+              <span>در حال آماده‌سازی نسخه چاپی...</span>
+            </div>
+          ) : (
+            <div className="max-h-[65vh] overflow-auto rounded-xl border border-[var(--app-border)] bg-neutral-100 p-4 dark:bg-neutral-900">
+              {invoiceSheet}
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {invoiceId !== null && invoice && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="invoice-print-portal"
+              data-print-template={template}
+              data-paper-size={effectivePaperSize}
+              dir="rtl"
+            >
+              {invoiceSheet}
+            </div>,
+            document.body
+          )
+        : null}
+    </>
   );
 }

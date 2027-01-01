@@ -581,6 +581,17 @@ describe('Local License Activation, Store Registration & Device Identity', () =>
     expect(JSON.stringify(centralCalls)).not.toContain(LOCAL_ADMIN_PASSWORD);
     expect(JSON.stringify(centralCalls)).not.toContain('local_admin');
 
+    // Confirm initial snapshot sync events were enqueued for existing warehouses/catalog after setup
+    const dbAfterSetup = getDbFn();
+    const initFlag = dbAfterSetup
+      .prepare("SELECT value FROM event_sync_state WHERE key = 'initial_snapshot_enqueued'")
+      .get() as { value: string } | undefined;
+    expect(initFlag?.value).toBe('1');
+    const outboxWhCount = dbAfterSetup
+      .prepare("SELECT COUNT(*) AS cnt FROM event_sync_outbox WHERE event_type = 'WAREHOUSE_UPSERT'")
+      .get() as { cnt: number };
+    expect(outboxWhCount.cnt).toBeGreaterThanOrEqual(1);
+
     // Create cashier user and verify RBAC blocks non-admins from /api/registration/*
     const createCashier = await api('/api/users', {
       method: 'POST',

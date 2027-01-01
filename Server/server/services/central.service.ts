@@ -664,11 +664,11 @@ export const centralService = {
   ): Promise<{ store: StoreSummary; apiKey: string }> {
     const slug = validateStoreSlug(input.slug);
     if (!input.name.trim()) throw new AppError('نام فروشگاه الزامی است.', 400);
-    if (!input.adminUsername.trim() || input.adminUsername.trim().length < 3) {
-      throw new AppError('نام کاربری مدیر فروشگاه باید حداقل ۳ کاراکتر باشد.', 400);
+    if (!input.adminUsername.trim() || input.adminUsername.trim().length < 3 || input.adminUsername.trim().length > 80) {
+      throw new AppError('نام کاربری مدیر فروشگاه باید بین ۳ تا ۸۰ کاراکتر باشد.', 400);
     }
-    if (!input.adminPassword || input.adminPassword.length < 4) {
-      throw new AppError('رمز عبور مدیر فروشگاه باید حداقل ۴ کاراکتر باشد.', 400);
+    if (!input.adminPassword || input.adminPassword.length < 8) {
+      throw new AppError('رمز عبور مدیر فروشگاه باید حداقل ۸ کاراکتر باشد.', 400);
     }
     if (this.getStoreRowBySlug(slug)) {
       throw new AppError('این شناسه لینک فروشگاه قبلاً ثبت شده است.', 409);
@@ -1136,8 +1136,8 @@ export const centralService = {
     owner: CentralOwner,
     ipAddress: string
   ): Promise<void> {
-    if (!newPassword || newPassword.length < 4) {
-      throw new AppError('رمز عبور جدید باید حداقل ۴ کاراکتر باشد.', 400);
+    if (!newPassword || newPassword.length < 8) {
+      throw new AppError('رمز عبور جدید باید حداقل ۸ کاراکتر باشد.', 400);
     }
     const row = this.getStoreRowById(storeId);
     if (!row) throw new AppError('فروشگاه مورد نظر یافت نشد.', 404);

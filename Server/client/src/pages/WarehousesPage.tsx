@@ -21,6 +21,7 @@ import { ProductDetailSheet } from './ProductDetailSheet.tsx';
 import { ProductFormModal } from './ProductFormModal.tsx';
 import { apiRequest, ApiError, buildQueryString } from '../lib/api.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import { storePath } from '../lib/storePaths.ts';
 import { useScanner } from '../context/ScannerContext.tsx';
 import { formatMoney, formatNumber } from '../../../shared/normalize.ts';
 import {
@@ -33,7 +34,7 @@ import {
 } from '../../../shared/types.ts';
 
 export function WarehousesPage() {
-  const { settings, canSeeCost, isAdmin, user, hasFeature, setFeatures } = useAuth();
+  const { settings, store, canSeeCost, isAdmin, user, hasFeature, setFeatures } = useAuth();
   const { openCameraScanner, registerCustomHandler } = useScanner();
   const multiWarehouseOn = hasFeature('warehouses');
   const labelsOn = hasFeature('barcodeLabels');
@@ -388,7 +389,7 @@ export function WarehousesPage() {
               <Eye className="h-4 w-4" />
             </button>
             <Link
-              to="/movements"
+              to={storePath(store?.slug, '/movements')}
               title="ثبت ورود / خروج یا انتقال"
               aria-label="ثبت ورود / خروج یا انتقال"
               className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--app-text-muted)] transition-colors hover:bg-[var(--app-pill-bg)] hover:text-[var(--app-text)]"
@@ -399,7 +400,7 @@ export function WarehousesPage() {
         ),
       },
     ],
-    [selectedWarehouse]
+    [selectedWarehouse, store?.slug]
   );
 
   return (
@@ -409,7 +410,7 @@ export function WarehousesPage() {
       toolbarActions={
         <>
           <Link
-            to="/movements"
+            to={storePath(store?.slug, '/movements')}
             className="inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--app-surface)] px-3.5 text-[13px] font-medium text-[var(--app-text)] shadow-[var(--app-card-shadow)] transition-colors hover:bg-[var(--app-pill-hover)]"
           >
             <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--app-text-muted)]" />
@@ -598,15 +599,30 @@ export function WarehousesPage() {
                 ? `موجودی کالاها در ${selectedWarehouse.name}`
                 : 'موجودی کالاها به تفکیک انبار'}
             </h2>
-            {selectedWarehouse && (
-              <button
-                type="button"
-                onClick={() => selectWarehouse('')}
-                className="rounded-full bg-[var(--app-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--app-text-muted)] shadow-[var(--app-card-shadow)] hover:bg-[var(--app-pill-hover)] hover:text-[var(--app-text)] cursor-pointer"
-              >
-                نمایش همه انبارها
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedWarehouse && (
+                <button
+                  type="button"
+                  onClick={() => selectWarehouse('')}
+                  className="rounded-full bg-[var(--app-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--app-text-muted)] shadow-[var(--app-card-shadow)] hover:bg-[var(--app-pill-hover)] hover:text-[var(--app-text)] cursor-pointer"
+                >
+                  نمایش همه انبارها
+                </button>
+              )}
+              {canManageProducts && (
+                <Button
+                  variant="filled"
+                  size="sm"
+                  icon={<Plus className="h-4 w-4" />}
+                  onClick={() => {
+                    setEditingProduct(null);
+                    setFormOpen(true);
+                  }}
+                >
+                  افزودن کالا
+                </Button>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">

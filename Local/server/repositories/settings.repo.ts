@@ -15,6 +15,10 @@ export const settingsRepo = {
       displayCurrency: map.get('displayCurrency') === 'rial' ? 'rial' : 'toman',
       allowNegativeStock: map.get('allowNegativeStock') === 'true',
       defaultLabelSize: (map.get('defaultLabelSize') as ShopSettings['defaultLabelSize']) || '50x30',
+      defaultInvoicePaperSize:
+        map.get('defaultInvoicePaperSize') === 'a5' || map.get('defaultInvoicePaperSize') === 'thermal80'
+          ? (map.get('defaultInvoicePaperSize') as ShopSettings['defaultInvoicePaperSize'])
+          : 'a4',
       phone: map.get('phone') || '',
       address: map.get('address') || '',
       vatRate: Number.isFinite(Number(map.get('vatRate'))) ? Number(map.get('vatRate')) : 10,

@@ -9,6 +9,9 @@ import {
   CheckCircle2,
   CloudCog,
   Copy,
+  Download,
+  Eye,
+  EyeOff,
   ImagePlus,
   KeyRound,
   Moon,
@@ -26,6 +29,7 @@ import { toast } from 'sonner';
 import { Badge, type BadgeTone } from '../components/ui/Badge.tsx';
 import { apiGet, apiRequest } from '../lib/api.ts';
 import { useGlobalBarcodeScanner } from '../lib/barcodeScanner.ts';
+import { downloadCredentialsImage } from '../lib/credentialsImage.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
 import {
@@ -118,6 +122,21 @@ export function SetupPage() {
   // Step 9: Sample data & submit
   const [seedSampleData, setSeedSampleData] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+
+  // Post-setup completion summary & transient credential image export
+  const completedRemotePasswordRef = useRef('');
+  const [completedSession, setCompletedSession] = useState<{
+    user: AuthUser;
+    settings: ShopSettings;
+  } | null>(null);
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [downloadingImage, setDownloadingImage] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      completedRemotePasswordRef.current = '';
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -254,7 +273,8 @@ export function SetupPage() {
         }),
       });
       setRegInfo(updated);
-      // Clear sensitive password values from React memory immediately after transmission
+      // Keep remote password only in a short-lived ref for end-of-setup PNG export; clear state immediately
+      completedRemotePasswordRef.current = remotePassword;
       setRemotePassword('');
       setRemoteConfirmPassword('');
       toast.success('ثبت دستگاه و اتصال حساب مدیر از راه دور با موفقیت تکمیل شد.');
@@ -380,12 +400,45 @@ export function SetupPage() {
       }
 
       toast.success('راه‌اندازی فروشگاه با موفقیت انجام شد.');
-      setSession(res.user, finalSettings);
+      setCompletedSession({ user: res.user, settings: finalSettings });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'راه‌اندازی اولیه انجام نشد.');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSaveCredentialsImage = async () => {
+    if (!completedSession) return;
+    setDownloadingImage(true);
+    try {
+      await downloadCredentialsImage({
+        shopName: regInfo?.storeName || completedSession.settings.shopName || shopName.trim(),
+        storeId: regInfo?.storeId || null,
+        logoDataUrl: logoPreview || completedSession.settings.shopLogoUrl || null,
+        localFullName: fullName.trim() || completedSession.user.fullName,
+        localUsername: username.trim() || completedSession.user.username,
+        localPassword: password,
+        remoteUsername: regInfo?.remoteAdminUsername || null,
+        remotePassword: completedRemotePasswordRef.current || null,
+        remoteLoginUrl: regInfo?.panelUrl || null,
+        createdAtLabel: formatJalali(new Date(), true),
+      });
+      toast.success('تصویر اطلاعات ورود ذخیره شد.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'ذخیره تصویر اطلاعات ورود ناموفق بود.');
+    } finally {
+      setDownloadingImage(false);
+    }
+  };
+
+  const handleEnterApp = () => {
+    if (!completedSession) return;
+    const sessionToStart = completedSession;
+    setPassword('');
+    setConfirmPassword('');
+    completedRemotePasswordRef.current = '';
+    setSession(sessionToStart.user, sessionToStart.settings);
   };
 
   const progressPercent = Math.round((step / TOTAL_STEPS) * 100);
@@ -438,6 +491,182 @@ export function SetupPage() {
       </div>
     );
   };
+
+  if (completedSession) {
+    const resolvedShopName =
+      regInfo?.storeName || completedSession.settings.shopName || shopName.trim();
+    const hasRemoteAccount = Boolean(regInfo?.remoteAdminUsername);
+    const remotePwdAvailable = Boolean(completedRemotePasswordRef.current);
+
+    return (
+      <div
+        className="relative flex min-h-screen w-full flex-col items-center justify-center bg-[var(--app-canvas)] p-4 sm:p-8"
+        dir="rtl"
+      >
+        <div
+          className="pointer-events-none fixed inset-0 opacity-[0.45] dark:opacity-[0.18]"
+          style={{
+            backgroundImage: 'radial-gradient(var(--app-border) 1px, transparent 1px)',
+            backgroundSize: '24px 24px',
+          }}
+        />
+
+        <div className="fixed left-4 top-4 z-20 sm:left-6 sm:top-6">
+          <Button
+            variant="glass"
+            size="sm"
+            onClick={toggleTheme}
+            aria-label={theme === 'light' ? 'حالت تاریک' : 'حالت روشن'}
+            icon={theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+          />
+        </div>
+
+        <div className="relative z-10 w-full max-w-[620px]">
+          <div className="rounded-[16px] border border-[var(--app-border)] bg-[var(--app-surface)] p-6 shadow-[var(--app-card-shadow)] sm:p-8 space-y-6">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h1 className="text-[21px] font-bold text-[var(--app-text)]">
+                  راه‌اندازی فروشگاه با موفقیت انجام شد
+                </h1>
+                <p className="text-[13px] leading-6 text-[var(--app-text-muted)]">
+                  اطلاعات ورود <strong className="text-[var(--app-text)]">{resolvedShopName}</strong> آماده است. پیشنهاد می‌کنیم پیش از ورود، تصویر اطلاعات ورود را ذخیره کنید.
+                </p>
+              </div>
+            </div>
+
+            {regInfo?.storeId && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/35 bg-emerald-500/[0.06] px-4 py-3 text-[13px]">
+                <span className="font-medium text-emerald-800 dark:text-emerald-300">
+                  شناسه رسمی فروشگاه (Store ID)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <code dir="ltr" className="rounded bg-[var(--app-surface)] px-2.5 py-1 font-mono text-[12.5px] text-[var(--app-text)]">
+                    {regInfo.storeId}
+                  </code>
+                  <Button
+                    variant="glass"
+                    size="sm"
+                    icon={copiedStoreId ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    aria-label="کپی Store ID"
+                    onClick={() => void handleCopyStoreId()}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setShowPasswords((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--app-text-muted)] hover:text-[var(--app-text)] cursor-pointer"
+              >
+                {showPasswords ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                <span>{showPasswords ? 'مخفی کردن رمزها' : 'نمایش رمزها'}</span>
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {/* Local Admin Card */}
+              <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)]/60 p-4 space-y-2.5 text-[13px]">
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--app-divider)] pb-2">
+                  <span className="font-semibold text-[var(--app-text)]">
+                    حساب مدیر محلی (این رایانه)
+                  </span>
+                  <Badge tone="neutral">محلی</Badge>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--app-text-muted)]">نام و نام خانوادگی:</span>
+                  <span className="font-medium text-[var(--app-text)]">
+                    {fullName.trim() || completedSession.user.fullName}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--app-text-muted)]">نام کاربری:</span>
+                  <code dir="ltr" className="font-mono text-[13px] font-semibold text-[var(--app-text)]">
+                    {username.trim() || completedSession.user.username}
+                  </code>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[var(--app-text-muted)]">رمز عبور:</span>
+                  <code dir="ltr" className="font-mono text-[13px] font-semibold text-[var(--app-text)]">
+                    {showPasswords ? password : '••••••••'}
+                  </code>
+                </div>
+              </div>
+
+              {/* Central Remote Admin Card */}
+              {hasRemoteAccount && (
+                <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface-subtle)]/60 p-4 space-y-2.5 text-[13px]">
+                  <div className="flex items-center justify-between gap-2 border-b border-[var(--app-divider)] pb-2">
+                    <span className="font-semibold text-[var(--app-text)]">
+                      حساب مدیر سرور مرکزی (دسترسی از راه دور)
+                    </span>
+                    <Badge tone="accent">سرور مرکزی</Badge>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--app-text-muted)]">نام کاربری:</span>
+                    <code dir="ltr" className="font-mono text-[13px] font-semibold text-[var(--app-text)]">
+                      {regInfo?.remoteAdminUsername}
+                    </code>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--app-text-muted)]">رمز عبور:</span>
+                    {remotePwdAvailable ? (
+                      <code dir="ltr" className="font-mono text-[13px] font-semibold text-[var(--app-text)]">
+                        {showPasswords ? completedRemotePasswordRef.current : '••••••••'}
+                      </code>
+                    ) : (
+                      <span className="text-[12.5px] text-[var(--app-text-muted)]">
+                        تنظیم‌شده قبلاً (محفوظ در سرور)
+                      </span>
+                    )}
+                  </div>
+                  {regInfo?.panelUrl && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[var(--app-text-muted)]">آدرس پنل مرکزی:</span>
+                      <code dir="ltr" className="font-mono text-[12px] text-[var(--app-text)] break-all">
+                        {regInfo.panelUrl}
+                      </code>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-start gap-2 rounded-xl border border-[var(--app-warning)]/35 bg-[var(--app-warning-bg)] p-3 text-[12.5px] leading-5 text-[var(--app-warning)]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                رمز عبور حساب سرور مرکزی پس از خروج از این صفحه دیگر قابل بازیابی نخواهد بود. تصویر ذخیره‌شده را در جای امن نگهداری کنید.
+              </span>
+            </div>
+
+            <div className="flex flex-col-reverse gap-3 border-t border-[var(--app-border)] pt-5 sm:flex-row sm:items-center sm:justify-between">
+              <Button
+                variant="glass"
+                size="lg"
+                loading={downloadingImage}
+                onClick={() => void handleSaveCredentialsImage()}
+                icon={<Download className="h-4 w-4" />}
+              >
+                ذخیره تصویر اطلاعات ورود
+              </Button>
+              <Button
+                variant="filled"
+                size="lg"
+                onClick={handleEnterApp}
+                icon={<ArrowLeft className="h-4 w-4" />}
+              >
+                ورود به برنامه
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

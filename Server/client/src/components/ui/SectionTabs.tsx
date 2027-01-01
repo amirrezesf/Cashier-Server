@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.tsx';
+import { storePath, stripStoreSlug } from '../../lib/storePaths.ts';
 import { toPersianDigits } from '../../../../shared/normalize.ts';
 import type { FeatureKey } from '../../../../shared/features.ts';
 import type { UserRole } from '../../../../shared/types.ts';
@@ -75,8 +76,10 @@ export function getSectionTabsForPath(pathname: string, reminderBadge = 0): TabI
 
 export function SectionTabs({ role, reminderBadge = 0 }: { role: UserRole; reminderBadge?: number }) {
   const { pathname } = useLocation();
-  const { hasFeature } = useAuth();
-  const rawTabs = getSectionTabsForPath(pathname, reminderBadge);
+  const { hasFeature, store } = useAuth();
+  const storeSlug = store?.slug ?? null;
+  const subPath = stripStoreSlug(pathname, storeSlug);
+  const rawTabs = getSectionTabsForPath(subPath, reminderBadge);
   if (!rawTabs) return null;
 
   const visibleTabs = rawTabs.filter((t) => {
@@ -93,11 +96,11 @@ export function SectionTabs({ role, reminderBadge = 0 }: { role: UserRole; remin
       className="mb-6 flex items-center gap-2 overflow-x-auto pb-1"
     >
       {visibleTabs.map((tab) => {
-        const active = pathname === tab.to || pathname.startsWith(`${tab.to}/`);
+        const active = subPath === tab.to || subPath.startsWith(`${tab.to}/`);
         return (
           <Link
             key={tab.to}
-            to={tab.to}
+            to={storePath(storeSlug, tab.to)}
             aria-current={active ? 'page' : undefined}
             className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-[13.5px] transition-colors ${
               active

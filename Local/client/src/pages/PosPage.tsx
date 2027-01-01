@@ -59,6 +59,9 @@ interface PosLine {
 interface CartPayload {
   lines: PosLine[];
   partyId: string;
+  newCustomerName?: string;
+  newCustomerMobile?: string;
+  newCustomerAddress?: string;
   installerId: string;
   installerCommission: string;
   priceLevel: PriceLevel;
@@ -85,6 +88,9 @@ export function PosPage() {
 
   const [lines, setLines] = useState<PosLine[]>([]);
   const [partyId, setPartyId] = useState('');
+  const [newCustomerName, setNewCustomerName] = useState('');
+  const [newCustomerMobile, setNewCustomerMobile] = useState('');
+  const [newCustomerAddress, setNewCustomerAddress] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
   const [installerId, setInstallerId] = useState('');
   const [installerCommission, setInstallerCommission] = useState('0');
@@ -280,17 +286,30 @@ export function PosPage() {
       },
     ]);
     const party = selectedParty && String(selectedParty.id) === partyId ? selectedParty : null;
-    setDeliveryAddress(party?.address || '');
-    setDeliveryPhone(party?.mobile || party?.phone || '');
+    setDeliveryAddress(party?.address || newCustomerAddress.trim());
+    setDeliveryPhone(party?.mobile || party?.phone || newCustomerMobile.trim());
     setNeedsDelivery(totals.delRial > 0);
     setNeedsInstall(totals.instRial > 0);
     setSettleOpen(true);
-  }, [lines.length, cashBanks, totals.totalRial, totals.delRial, totals.instRial, selectedParty, partyId]);
+  }, [
+    lines.length,
+    cashBanks,
+    totals.totalRial,
+    totals.delRial,
+    totals.instRial,
+    selectedParty,
+    partyId,
+    newCustomerAddress,
+    newCustomerMobile,
+  ]);
 
   const clearCart = () => {
     setLines([]);
     setPartyId('');
     setSelectedParty(null);
+    setNewCustomerName('');
+    setNewCustomerMobile('');
+    setNewCustomerAddress('');
     setInstallerId('');
     setInstallerCommission('0');
     setTotalDiscountValue('0');
@@ -313,6 +332,9 @@ export function PosPage() {
     const payload: CartPayload = {
       lines,
       partyId,
+      newCustomerName,
+      newCustomerMobile,
+      newCustomerAddress,
       installerId,
       installerCommission,
       priceLevel,
@@ -341,6 +363,9 @@ export function PosPage() {
       const data = JSON.parse(hc.payloadJson) as CartPayload;
       setLines(data.lines || []);
       setPartyId(data.partyId || '');
+      setNewCustomerName(data.newCustomerName || '');
+      setNewCustomerMobile(data.newCustomerMobile || '');
+      setNewCustomerAddress(data.newCustomerAddress || '');
       setInstallerId(data.installerId || '');
       setInstallerCommission(data.installerCommission || '0');
       setPriceLevel(data.priceLevel || 'retail');
@@ -373,15 +398,70 @@ export function PosPage() {
       toast.error('انبار فروش انتخاب نشده است.');
       return;
     }
+    const nameTrimmed = newCustomerName.trim();
+    const mobileTrimmed = newCustomerMobile.trim();
+    const addressTrimmed = newCustomerAddress.trim();
+    if (!partyId && nameTrimmed.length === 1 && !mobileTrimmed) {
+      toast.error('نام مشتری حداقل باید ۲ کاراکتر باشد.');
+      return;
+    }
+
     const tdRaw = parseNumberInput(totalDiscountValue) || 0;
     finalizingRef.current = true;
     setFinalizing(true);
     try {
+      let resolvedPartyId: number | null = partyId ? Number(partyId) : null;
+      let autoCreatedPartyName: string | null = null;
+
+      if (!resolvedPartyId && (nameTrimmed || mobileTrimmed || addressTrimmed)) {
+        if (mobileTrimmed) {
+          const existing = await apiRequest<{ items: Party[] }>(
+            `/api/parties?type=customer&page=1&pageSize=10&search=${encodeURIComponent(mobileTrimmed)}`
+          ).catch(() => ({ items: [] as Party[] }));
+          const matched = existing.items.find(
+            (p) => p.mobile === mobileTrimmed || p.phone === mobileTrimmed
+          );
+          if (matched) {
+            resolvedPartyId = matched.id;
+            setPartyId(String(matched.id));
+            setSelectedParty(matched);
+          }
+        }
+
+        if (!resolvedPartyId) {
+          const fallbackName =
+            nameTrimmed.length >= 2
+              ? nameTrimmed
+              : mobileTrimmed
+                ? `مشتری ${mobileTrimmed}`
+                : 'مشتری جدید';
+          const created = await apiRequest<Party>('/api/parties', {
+            method: 'POST',
+            body: JSON.stringify({
+              type: 'customer',
+              fullName: fallbackName,
+              mobile: mobileTrimmed,
+              address: addressTrimmed,
+              priceLevel,
+              isActive: true,
+            }),
+          });
+          resolvedPartyId = created.id;
+          autoCreatedPartyName = created.fullName;
+          // Persist immediately so a retry on invoice failure does not create a duplicate
+          setPartyId(String(created.id));
+          setSelectedParty(created);
+          setNewCustomerName('');
+          setNewCustomerMobile('');
+          setNewCustomerAddress('');
+        }
+      }
+
       const saved = await apiRequest<Invoice>('/api/invoices', {
         method: 'POST',
         body: JSON.stringify({
           type: 'sale',
-          partyId: partyId ? Number(partyId) : null,
+          partyId: resolvedPartyId,
           warehouseId: Number(warehouseId),
           installerId: installerId ? Number(installerId) : null,
           installerCommissionRial: Math.max(0, Math.round((parseNumberInput(installerCommission) || 0) * divisor)),
@@ -406,8 +486,8 @@ export function PosPage() {
             deliveryOn && (needsDelivery || needsInstall || totals.delRial > 0 || totals.instRial > 0)
               ? {
                   technicianId: installerId ? Number(installerId) : null,
-                  address: deliveryAddress,
-                  phone: deliveryPhone,
+                  address: deliveryAddress || addressTrimmed,
+                  phone: deliveryPhone || mobileTrimmed,
                   scheduledDate: deliveryDate,
                   needsInstallation: needsInstall,
                   note: '',
@@ -416,7 +496,11 @@ export function PosPage() {
           finalizeNow: true,
         }),
       });
-      toast.success(`فروش ${saved.invoiceNumber} نهایی و از انبار کسر شد.`);
+      toast.success(
+        autoCreatedPartyName
+          ? `فروش ${saved.invoiceNumber} ثبت و مشتری «${autoCreatedPartyName}» به لیست مشتریان اضافه شد.`
+          : `فروش ${saved.invoiceNumber} نهایی و از انبار کسر شد.`
+      );
       setSettleOpen(false);
       setLastInvoiceId(saved.id);
       setPrintId(saved.id);
@@ -743,10 +827,46 @@ export function PosPage() {
                 onValueChange={(idStr, found) => {
                   setPartyId(idStr);
                   setSelectedParty(found);
-                  if (found) applyPriceLevel(found.priceLevel);
+                  if (found) {
+                    setNewCustomerName('');
+                    setNewCustomerMobile('');
+                    setNewCustomerAddress('');
+                    applyPriceLevel(found.priceLevel);
+                  }
                 }}
               />
             </div>
+
+            {!partyId && (
+              <div className="space-y-2 rounded-xl border border-dashed border-[var(--app-border)] bg-[var(--app-surface-subtle)] p-2.5">
+                <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--lg-muted)]">
+                  <span className="font-medium text-[var(--app-text)]">مشخصات مشتری جدید (اختیاری)</span>
+                  <span>افزودن خودکار به لیست</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Input
+                    size="sm"
+                    placeholder="نام و نام خانوادگی"
+                    value={newCustomerName}
+                    onValueChange={setNewCustomerName}
+                  />
+                  <Input
+                    size="sm"
+                    dir="ltr"
+                    className="text-right tabular-nums"
+                    placeholder="شماره موبایل"
+                    value={newCustomerMobile}
+                    onValueChange={setNewCustomerMobile}
+                  />
+                </div>
+                <Input
+                  size="sm"
+                  placeholder="نشانی (اختیاری)"
+                  value={newCustomerAddress}
+                  onValueChange={setNewCustomerAddress}
+                />
+              </div>
+            )}
 
             <CollapsibleDetails>
               <div className="space-y-3">
@@ -1038,7 +1158,6 @@ export function PosPage() {
 
       <InvoicePrintModal
         invoiceId={printId}
-        initialTemplate="thermal80"
         onClose={() => setPrintId(null)}
       />
     </AppLayout>

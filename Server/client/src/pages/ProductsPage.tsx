@@ -13,13 +13,14 @@ import { ProductDetailSheet } from './ProductDetailSheet.tsx';
 import { BulkPriceModal } from './BulkPriceModal.tsx';
 import { apiRequest, buildQueryString } from '../lib/api.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import { storePath } from '../lib/storePaths.ts';
 import { useScanner } from '../context/ScannerContext.tsx';
 import { useKeyboardShortcuts } from '../lib/shortcuts.ts';
 import { formatMoney, toPersianDigits } from '../../../shared/normalize.ts';
 import type { Category, PaginatedResult, Product } from '../../../shared/types.ts';
 
 export function ProductsPage() {
-  const { settings, canSeeCost, user, hasFeature } = useAuth();
+  const { settings, store, canSeeCost, user, hasFeature } = useAuth();
   const { openCameraScanner } = useScanner();
   const labelsOn = hasFeature('barcodeLabels');
   const [searchParams, setSearchParams] = useSearchParams();
@@ -347,7 +348,7 @@ export function ProductsPage() {
       toolbarActions={
         <>
           <Link
-            to="/warehouses"
+            to={storePath(store?.slug, '/warehouses')}
             className="inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--app-surface)] px-3.5 text-[13px] font-medium text-[var(--app-text)] shadow-[var(--app-card-shadow)] transition-colors hover:bg-[var(--app-pill-hover)]"
           >
             <Warehouse className="h-3.5 w-3.5 text-[var(--app-text-muted)]" />

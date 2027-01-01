@@ -15,6 +15,8 @@ export const settingsService = {
     if (patch.allowNegativeStock !== undefined)
       mapped.allowNegativeStock = String(patch.allowNegativeStock);
     if (patch.defaultLabelSize !== undefined) mapped.defaultLabelSize = patch.defaultLabelSize;
+    if (patch.defaultInvoicePaperSize !== undefined)
+      mapped.defaultInvoicePaperSize = patch.defaultInvoicePaperSize;
     if (patch.phone !== undefined) mapped.phone = patch.phone;
     if (patch.address !== undefined) mapped.address = patch.address;
     if (patch.vatRate !== undefined) mapped.vatRate = String(patch.vatRate);

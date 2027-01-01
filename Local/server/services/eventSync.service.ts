@@ -216,6 +216,81 @@ export const eventSyncService = {
     }
   },
 
+  /**
+   * Queues an initial one-time snapshot of all existing categories, warehouses,
+   * products, and stock movements so the central server receives local setup data
+   * automatically without duplicating subsequent live events.
+   */
+  enqueueInitialSnapshot(db: DatabaseSync): number {
+    if (eventSyncRepo.getState('initial_snapshot_enqueued', db) === '1') {
+      return 0;
+    }
+    let count = 0;
+
+    // Parents before children so parentName resolves cleanly on the server
+    const categories = db
+      .prepare('SELECT id FROM categories ORDER BY CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END, id ASC')
+      .all() as Array<{ id: number }>;
+    for (const c of categories) {
+      this.enqueueCategorySnapshot(db, c.id);
+      count += 1;
+    }
+
+    const warehouses = db
+      .prepare('SELECT id FROM warehouses ORDER BY id ASC')
+      .all() as Array<{ id: number }>;
+    for (const w of warehouses) {
+      this.enqueueWarehouseSnapshot(db, w.id);
+      count += 1;
+    }
+
+    const products = db
+      .prepare('SELECT id FROM products ORDER BY id ASC')
+      .all() as Array<{ id: number }>;
+    for (const p of products) {
+      this.enqueueProductSnapshot(db, p.id);
+      count += 1;
+    }
+
+    const movements = db
+      .prepare(
+        `SELECT product_id, warehouse_id, movement_type, quantity, unit_cost_rial,
+                reference_type, batch_id, note, movement_date, created_at
+         FROM stock_movements
+         ORDER BY id ASC`
+      )
+      .all() as Array<{
+      product_id: number;
+      warehouse_id: number;
+      movement_type: MovementType;
+      quantity: number;
+      unit_cost_rial: number | null;
+      reference_type: string | null;
+      batch_id: string | null;
+      note: string;
+      movement_date: string;
+      created_at: string;
+    }>;
+    for (const m of movements) {
+      this.enqueueStockMovement(db, {
+        productId: m.product_id,
+        warehouseId: m.warehouse_id,
+        movementType: m.movement_type,
+        quantity: m.quantity,
+        unitCostRial: m.unit_cost_rial,
+        referenceType: m.reference_type,
+        batchId: m.batch_id,
+        note: m.note,
+        movementDate: m.movement_date,
+        createdAt: m.created_at,
+      });
+      count += 1;
+    }
+
+    eventSyncRepo.setState('initial_snapshot_enqueued', '1', db);
+    return count;
+  },
+
   scheduleKick(): void {
     if (!config.syncWorkerEnabled) return;
     if (kickTimer) return;

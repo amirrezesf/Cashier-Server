@@ -79,6 +79,7 @@ function ensureDefaultSettingsAndWarehouses(db: DatabaseSync): void {
     ['displayCurrency', 'toman'],
     ['allowNegativeStock', 'false'],
     ['defaultLabelSize', '50x30'],
+    ['defaultInvoicePaperSize', 'a4'],
     ['phone', ''],
     ['address', ''],
     ['vatRate', '10'],

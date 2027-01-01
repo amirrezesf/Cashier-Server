@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { apiRequest } from '../lib/api.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useTheme } from '../context/ThemeContext.tsx';
+import { storePath } from '../lib/storePaths.ts';
 import { formatJalali } from '../../../shared/jalali.ts';
 import type { AuthUser, PublicStoreInfo, ShopSettings } from '../../../shared/types.ts';
 
@@ -60,7 +61,7 @@ export function StoreLoginPage() {
       });
       toast.success(`خوش آمدید، ${res.user.fullName}`);
       setSession(res.user, res.settings, res.store);
-      navigate('/warehouses', { replace: true });
+      navigate(storePath(res.store.slug, '/warehouses'), { replace: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'ورود ناموفق بود.');
     } finally {
